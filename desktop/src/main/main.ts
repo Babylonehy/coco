@@ -23,6 +23,20 @@ import setupWindowOptions from './setup-window-options';
 import enableSelectionCopy from './selection-copy';
 import type { ChatSuggestion } from '../shared/chat-suggestion';
 import { readPiConnection, registerPiProvider, startPiInferenceBridge, validatePiModel } from './services/pi-provider';
+import {
+  defaultBackupFilename,
+  extractBackendError,
+  fetchExportBundle,
+  readAndParseBundleFile,
+  requestImportBundle,
+  writeBundleAtomically,
+} from './services/data-transfer';
+import type {
+  ConflictStrategy,
+  ExportUserDataResponse,
+  ImportUserDataResponse,
+  SelectImportFileResponse,
+} from '../shared/data-transfer';
 /* eslint global-require: off, no-console: off, promise/always-return: off */
 
 /**
@@ -4165,6 +4179,117 @@ ipcMain.handle('save-memory', async (_event, { memory }: { memory: string }) => 
   }
   return { success: true };
 });
+
+// ── User data export / import ─────────────────────────────────────────────────
+const tutorBaseUrl = () => `http://127.0.0.1:${process.env.TUTOR_PORT || '8081'}`;
+
+ipcMain.removeHandler('export-user-data');
+ipcMain.handle('export-user-data', async (): Promise<ExportUserDataResponse> => {
+  try {
+    const { bundle, summary } = await fetchExportBundle(tutorBaseUrl());
+    const result = await dialog.showSaveDialog({
+      title: 'Export Coco user data',
+      defaultPath: path.join(app.getPath('downloads'), defaultBackupFilename()),
+      filters: [{ name: 'Coco Backup (JSON)', extensions: ['json'] }],
+    });
+    if (result.canceled || !result.filePath) {
+      return { canceled: true };
+    }
+    writeBundleAtomically(result.filePath, bundle);
+    log.info('[DataTransfer] exported user data to', result.filePath);
+    return {
+      success: true,
+      filePath: result.filePath,
+      summary,
+    };
+  } catch (err) {
+    const { message } = extractBackendError(err);
+    log.error('[DataTransfer] export failed:', message);
+    return { success: false, error: message };
+  }
+});
+
+ipcMain.removeHandler('select-import-data-file');
+ipcMain.handle(
+  'select-import-data-file',
+  async (
+    _event,
+    options?: { filePath?: string; conflictStrategy?: ConflictStrategy },
+  ): Promise<SelectImportFileResponse> => {
+    try {
+      let filePath = options?.filePath;
+      if (!filePath) {
+        const picked = await dialog.showOpenDialog({
+          title: 'Choose a Coco backup file to import',
+          properties: ['openFile'],
+          filters: [{ name: 'Coco Backup (JSON)', extensions: ['json'] }],
+        });
+        if (picked.canceled || picked.filePaths.length === 0) {
+          return { canceled: true };
+        }
+        [filePath] = picked.filePaths;
+      }
+
+      const bundle = readAndParseBundleFile(filePath);
+      const conflictStrategy: ConflictStrategy =
+        options?.conflictStrategy === 'overwrite' ? 'overwrite' : 'merge';
+      const preview = await requestImportBundle(tutorBaseUrl(), bundle, {
+        conflictStrategy,
+        dryRun: true,
+      });
+      return {
+        valid: true,
+        filePath,
+        preview,
+      };
+    } catch (err) {
+      const { message, errors } = extractBackendError(err);
+      log.warn('[DataTransfer] import validation failed:', message);
+      return {
+        valid: false,
+        filePath: options?.filePath,
+        error: message,
+        errors,
+      };
+    }
+  },
+);
+
+ipcMain.removeHandler('import-user-data');
+ipcMain.handle(
+  'import-user-data',
+  async (
+    _event,
+    payload: { filePath: string; conflictStrategy?: ConflictStrategy },
+  ): Promise<ImportUserDataResponse> => {
+    try {
+      if (!payload?.filePath || typeof payload.filePath !== 'string') {
+        return { success: false, error: 'Choose a backup file first.' };
+      }
+      const bundle = readAndParseBundleFile(payload.filePath);
+      const conflictStrategy: ConflictStrategy =
+        payload.conflictStrategy === 'overwrite' ? 'overwrite' : 'merge';
+      const result = await requestImportBundle(tutorBaseUrl(), bundle, {
+        conflictStrategy,
+        dryRun: false,
+      });
+      // Re-apply avatar visibility if the imported profile changed it.
+      try {
+        applyAvatarVisibility(readHideAvatarSetting());
+      } catch (err) {
+        log.warn('[DataTransfer] avatar visibility refresh failed:', err);
+      }
+      log.info(
+        `[DataTransfer] imported user data from ${payload.filePath} (strategy=${conflictStrategy})`,
+      );
+      return { success: true, result };
+    } catch (err) {
+      const { message, errors } = extractBackendError(err);
+      log.error('[DataTransfer] import failed:', message);
+      return { success: false, error: message, errors };
+    }
+  },
+);
 
 // IPC Handler for setting the local user id (used only to key training data).
 // There is no auth backend in the local build; the id is a stable local uuid.

@@ -6,7 +6,7 @@ import asyncio
 import json
 import os
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import chz
 import uvicorn
@@ -15,6 +15,13 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse, StreamingResponse
 from memory.inspection import change_insight, inspect_context
 from memory.paths import default_memory_db_path
+from proactive_tutor.data_transfer import (
+    BundleValidationError,
+    ConflictStrategy,
+    default_user_data_dir,
+    export_user_data,
+    import_user_data,
+)
 from proactive_tutor.html_executor import VIZ_ROOT, VizResult, save_html_visualization
 from proactive_tutor.pi_bridge import create_pi_router
 from proactive_tutor.tutor_system import TutorSystem
@@ -961,6 +968,51 @@ def main(port: int = 8081, model_name: str = ""):
     if not (model_name or "").strip():
         raise ValueError("--model_name is required")
     asyncio.run(main_async(port=port, model_name=model_name))
+
+
+class DataImportRequest(BaseModel):
+    bundle: Any
+    conflict_strategy: ConflictStrategy = "merge"
+    dry_run: bool = False
+
+
+@app.get("/data/export")
+async def export_data(redact_secrets: bool = Query(default=True)):
+    """Export versioned user settings, intervals, conversations, and memory/knowledge."""
+    try:
+        return await asyncio.to_thread(
+            export_user_data,
+            user_data_dir=default_user_data_dir(),
+            memory_db_path=default_memory_db_path(),
+            tutor=tutor,
+            redact=redact_secrets,
+        )
+    except Exception as exc:
+        logger.error("Error exporting user data: %s", exc, exc_info=True)
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@app.post("/data/import")
+async def import_data(req: DataImportRequest):
+    """Validate and import a Coco data bundle with merge or overwrite conflict handling."""
+    try:
+        return await asyncio.to_thread(
+            import_user_data,
+            req.bundle,
+            user_data_dir=default_user_data_dir(),
+            memory_db_path=default_memory_db_path(),
+            conflict_strategy=req.conflict_strategy,
+            dry_run=req.dry_run,
+            tutor=tutor,
+        )
+    except BundleValidationError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"message": str(exc), "errors": exc.errors},
+        ) from exc
+    except Exception as exc:
+        logger.error("Error importing user data: %s", exc, exc_info=True)
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
 
 
 @app.post("/context/evolved_memory", response_model=StatusResponse)

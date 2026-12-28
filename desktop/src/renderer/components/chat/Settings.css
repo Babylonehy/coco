@@ -528,3 +528,102 @@
 .mcp-login-notice p { margin: 4px 0 0; max-width: 68ch; }
 .mcp-login-notice details { margin-top: 8px; color: var(--coco-color-text-secondary); }
 .mcp-login-notice summary { cursor: pointer; }
+
+.data-management-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.data-transfer-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  border: 1px solid var(--coco-color-border);
+  border-radius: var(--coco-radius-card, 10px);
+  background: var(--coco-color-surface-subtle);
+}
+.data-transfer-card h3 {
+  margin: 0;
+  font-size: var(--coco-text-body);
+  font-weight: 600;
+  color: var(--coco-color-text);
+}
+.data-transfer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+.data-transfer-feedback,
+.data-transfer-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--coco-color-border);
+  border-radius: 8px;
+  background: var(--coco-color-surface);
+  font-size: var(--coco-text-secondary);
+}
+.data-transfer-preview-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+.data-transfer-path {
+  margin: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  color: var(--coco-color-text-secondary);
+  overflow-wrap: anywhere;
+}
+.data-transfer-summary-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--coco-color-text-secondary);
+}
+.data-transfer-strategy {
+  margin: 4px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--coco-color-border);
+  border-radius: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.data-transfer-strategy legend {
+  padding: 0 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--coco-color-text-secondary);
+}
+.data-transfer-radio {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  cursor: pointer;
+  font-size: var(--coco-text-secondary);
+  line-height: 1.4;
+}
+.data-transfer-radio input {
+  margin-top: 3px;
+  flex-shrink: 0;
+}
+.data-transfer-error-box {
+  padding: 10px 12px;
+  border: 1px solid var(--coco-color-danger);
+  border-radius: 8px;
+  color: var(--coco-color-danger);
+  font-size: var(--coco-text-secondary);
+}
+.data-transfer-warnings {
+  border-left: 3px solid var(--coco-color-primary);
+  padding-left: 10px;
+}
+

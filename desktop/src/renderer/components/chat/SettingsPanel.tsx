@@ -6,6 +6,7 @@ const categories = [
   { id: 'models', label: 'Models' },
   { id: 'connections', label: 'Connections' },
   { id: 'memory', label: 'Memory' },
+  { id: 'data', label: 'Data' },
   { id: 'usage', label: 'Usage' },
   { id: 'health', label: 'Health' },
 ] as const;
