@@ -102,10 +102,13 @@ def test_store_persists_loads_and_recovers_from_corruption(tmp_path):
 
 
 def test_screen_apply_timing_config_updates_all_fields_live(tmp_path):
+    from sensing.event_state import SensingStateMachine
+
     screen = Screen.__new__(Screen)
     screen._capture_interval_ms = 200
     screen._debounce_sec = 2.0
     screen._key_activity_timeout = 2.0
+    screen._state_machine = SensingStateMachine(keyboard_timeout=2.0)
     screen._scroll_debounce_sec = 0.5
     screen._idle_timeout = 60.0
     screen._activity_monitor = SimpleNamespace(idle_timeout_seconds=300.0)
@@ -128,6 +131,7 @@ def test_screen_apply_timing_config_updates_all_fields_live(tmp_path):
     assert screen._capture_interval_ms == 400
     assert screen._debounce_sec == pytest.approx(1.5)
     assert screen._key_activity_timeout == pytest.approx(3.5)
+    assert screen._state_machine.keyboard_timeout == pytest.approx(3.5)
     assert screen._scroll_debounce_sec == pytest.approx(0.8)
     assert screen._idle_timeout == pytest.approx(90.0)
     assert screen._activity_monitor.idle_timeout_seconds == pytest.approx(600.0)

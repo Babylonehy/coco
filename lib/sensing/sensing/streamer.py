@@ -654,7 +654,7 @@ class Streamer:
 
         # screenshot_paths: list[str] = []
 
-        # 4. Store in memory with eviction
+        # 4. Store in memory with eviction and snapshot under lock
         async with self._lock:
             for i, action in enumerate(merged_actions):
                 self._stored_actions.append(
@@ -669,17 +669,19 @@ class Streamer:
                 )
             if len(self._stored_actions) > self.max_stored_actions:
                 self._stored_actions = self._stored_actions[-self.max_stored_actions :]
+            stored_snapshot = list(self._stored_actions)
 
         logger.info(
             f"Stored {len(merged_actions)} actions. "
-            f"Total stored: {len(self._stored_actions)}"
+            f"Total stored: {len(stored_snapshot)}"
         )
 
-        # 5. Segment — this is the LAST consumer of screenshot files
-        #    (calc_diff_scores → Pillow).  After this call returns,
-        #    the files are no longer needed.
-        segments = trigger_segmentation(
-            list(self._stored_actions),
+        # 5. Segment off the asyncio event loop — this is the LAST consumer of
+        #    screenshot files (calc_diff_scores → Pillow).  After this call
+        #    returns, the files are no longer needed.
+        segments = await asyncio.to_thread(
+            trigger_segmentation,
+            stored_snapshot,
             threshold=self.segment_threshold,
             min_steps=self.min_actions_threshold,
         )
@@ -700,18 +702,19 @@ class Streamer:
             if last_seg:
                 snapshot_keeper = last_seg[-1].get("state_str", {}).get("after")
 
-        # 6c. Delete ALL event screenshots from stored actions — segmentation
-        #     already read them. Future segmentation cycles will get
-        #     missing paths → MAX_DIFF for these old transitions, which
-        #     is fine (only recent actions need accurate diff scores).
+        # 6c. Guard screenshot metadata cleanup under self._lock before async
+        #     file deletion. Future segmentation cycles will get missing paths
+        #     → MAX_DIFF for these old transitions, which is fine (only recent
+        #     actions need accurate diff scores).
         stale_paths: list[str] = []
-        for sa in self._stored_actions:
-            ss = sa.get("state_str") or {}
-            for key in ("before", "after"):
-                p = ss.get(key)
-                if p and p != snapshot_keeper:
-                    stale_paths.append(p)
-                    ss[key] = None  # prevent future imread attempts
+        async with self._lock:
+            for sa in stored_snapshot:
+                ss = sa.get("state_str") or {}
+                for key in ("before", "after"):
+                    p = ss.get(key)
+                    if p and p != snapshot_keeper:
+                        stale_paths.append(p)
+                        ss[key] = None  # prevent future imread attempts
 
         if stale_paths:
             await asyncio.to_thread(self._delete_screenshots, stale_paths)
