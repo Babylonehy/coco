@@ -467,3 +467,73 @@ def test_fastapi_export_and_import_endpoints(monkeypatch, tmp_path: Path) -> Non
         )
         assert bad_resp.status_code == 400
         assert "Unsupported schema_version" in bad_resp.json()["detail"]["message"]
+
+
+def test_timing_intervals_round_trip_desktop_and_env_path(
+    monkeypatch, tmp_path: Path
+) -> None:
+    # 1. Desktop default filename (<user_data_dir>/timing-intervals-settings.json)
+    #    coexists with legacy coco-intervals.json without breaking backward compat.
+    monkeypatch.delenv("COCO_TIMING_CONFIG_PATH", raising=False)
+    src_dir = tmp_path / "src_desktop"
+    src_db = tmp_path / "src_desktop.db"
+    _seed_workspace(src_dir, src_db)
+    desktop_timing = {
+        "capture_frame_interval_ms": 350,
+        "observer_interval_seconds": 90.0,
+        "event_debounce_ms": 1500,
+    }
+    (src_dir / "timing-intervals-settings.json").write_text(
+        json.dumps(desktop_timing), encoding="utf-8"
+    )
+
+    bundle = export_user_data(user_data_dir=src_dir, memory_db_path=src_db)
+    assert bundle["settings"]["timing_intervals"] == desktop_timing
+    assert bundle["settings"]["intervals"]["observer_interval_seconds"] == 45
+
+    dst_dir = tmp_path / "dst_desktop"
+    dst_db = tmp_path / "dst_desktop.db"
+    result = import_user_data(
+        bundle, user_data_dir=dst_dir, memory_db_path=dst_db, conflict_strategy="merge"
+    )
+    assert "timing_intervals" in result["summary"]["settings"]["applied"]
+    assert "intervals" in result["summary"]["settings"]["applied"]
+    assert json.loads((dst_dir / "timing-intervals-settings.json").read_text()) == desktop_timing
+
+    # 2. COCO_TIMING_CONFIG_PATH override (as used by sensing_server / desktop).
+    custom_src_timing = tmp_path / "custom" / "timing-intervals.json"
+    custom_src_timing.parent.mkdir(parents=True, exist_ok=True)
+    custom_payload = {
+        "capture_frame_interval_ms": 500,
+        "inactivity_timeout_seconds": 120.0,
+    }
+    custom_src_timing.write_text(json.dumps(custom_payload), encoding="utf-8")
+    monkeypatch.setenv("COCO_TIMING_CONFIG_PATH", str(custom_src_timing))
+
+    env_bundle = export_user_data(user_data_dir=src_dir, memory_db_path=src_db)
+    assert env_bundle["settings"]["timing_intervals"] == custom_payload
+
+    custom_dst_timing = tmp_path / "custom_dst" / "timing-intervals.json"
+    monkeypatch.setenv("COCO_TIMING_CONFIG_PATH", str(custom_dst_timing))
+    env_result = import_user_data(
+        env_bundle,
+        user_data_dir=dst_dir,
+        memory_db_path=dst_db,
+        conflict_strategy="overwrite",
+    )
+    assert "timing_intervals" in env_result["summary"]["settings"]["applied"]
+    assert json.loads(custom_dst_timing.read_text()) == custom_payload
+
+
+def test_invalid_timing_intervals_setting_rejected(tmp_path: Path) -> None:
+    with pytest.raises(BundleValidationError):
+        import_user_data(
+            {
+                "app": "coco",
+                "schema_version": 1,
+                "settings": {"timing_intervals": ["not", "a", "dict"]},
+            },
+            user_data_dir=tmp_path / "dst",
+            memory_db_path=tmp_path / "dst.db",
+        )
+

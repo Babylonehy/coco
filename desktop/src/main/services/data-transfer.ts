@@ -6,6 +6,7 @@ import type {
   DataExportSummary,
   DataImportResult,
 } from '../../shared/data-transfer';
+import type { TimingIntervals } from '../../shared/timing-intervals';
 
 export interface HttpClient {
   get: <T = unknown>(
@@ -168,4 +169,32 @@ export async function requestImportBundle(
     { timeout: 60_000 },
   );
   return resp.data;
+}
+
+export async function syncImportedTimingIntervals(options: {
+  appliedSettings: string[];
+  readIntervals: () => TimingIntervals;
+  applyToSensing?: (
+    intervals: TimingIntervals,
+  ) => Promise<TimingIntervals | void>;
+  broadcast: (payload: { success: true; intervals: TimingIntervals }) => void;
+  onError?: (err: unknown) => void;
+}): Promise<TimingIntervals | null> {
+  if (!options.appliedSettings.includes('timing_intervals')) {
+    return null;
+  }
+  const diskIntervals = options.readIntervals();
+  let finalIntervals = diskIntervals;
+  if (options.applyToSensing) {
+    try {
+      const applied = await options.applyToSensing(diskIntervals);
+      if (applied) {
+        finalIntervals = applied;
+      }
+    } catch (err) {
+      options.onError?.(err);
+    }
+  }
+  options.broadcast({ success: true, intervals: finalIntervals });
+  return finalIntervals;
 }

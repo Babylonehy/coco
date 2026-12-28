@@ -30,6 +30,7 @@ import {
   fetchExportBundle,
   readAndParseBundleFile,
   requestImportBundle,
+  syncImportedTimingIntervals,
   writeBundleAtomically,
 } from './services/data-transfer';
 import type {
@@ -4339,6 +4340,38 @@ ipcMain.handle(
       } catch (err) {
         log.warn('[DataTransfer] avatar visibility refresh failed:', err);
       }
+      // Reload, apply live, and broadcast timing intervals if imported.
+      try {
+        await syncImportedTimingIntervals({
+          appliedSettings: result.summary?.settings?.applied ?? [],
+          readIntervals: () => timingIntervalsSettings.read(),
+          applyToSensing:
+            servicesStarted && sensingEnabled
+              ? async (next) => {
+                  const { data } = await axios.put(
+                    `http://127.0.0.1:${process.env.SENSING_PORT || '8080'}/config/timing-intervals`,
+                    next,
+                    { timeout: 15000 },
+                  );
+                  if (data?.intervals) return data.intervals;
+                  return next;
+                }
+              : undefined,
+          broadcast: (timingPayload) => {
+            BrowserWindow.getAllWindows().forEach((window) =>
+              window.webContents.send('timing-intervals-changed', timingPayload),
+            );
+          },
+          onError: (err) => {
+            log.warn(
+              '[DataTransfer] failed to apply imported timing intervals live:',
+              err,
+            );
+          },
+        });
+      } catch (err) {
+        log.warn('[DataTransfer] timing intervals refresh failed:', err);
+      }
       log.info(
         `[DataTransfer] imported user data from ${payload.filePath} (strategy=${conflictStrategy})`,
       );
@@ -4467,6 +4500,9 @@ const startObserver = () => {
   if (!process.env.COCO_USER_DATA_DIR) {
     process.env.COCO_USER_DATA_DIR = app.getPath('userData');
     log.info(`[Profile] COCO_USER_DATA_DIR=${process.env.COCO_USER_DATA_DIR}`);
+  }
+  if (!process.env.COCO_TIMING_CONFIG_PATH) {
+    process.env.COCO_TIMING_CONFIG_PATH = timingIntervalsSettings.getPath();
   }
   // Unlike per-launch training records, GUM memory is intentionally shared
   // across sessions so the tutor can retrieve older context.

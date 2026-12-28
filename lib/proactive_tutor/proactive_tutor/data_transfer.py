@@ -80,7 +80,11 @@ _SETTINGS_FILES: dict[str, Path] = {
     "agent_workspace": Path("agent-workspace.json"),
     "mcp_config": Path("pi") / "mcp.json",
     "intervals": Path("coco-intervals.json"),
+    "timing_intervals": Path("timing-intervals-settings.json"),
 }
+
+_TIMING_INTERVALS_DESKTOP_FILENAME = "timing-intervals-settings.json"
+_TIMING_INTERVALS_SENSING_FILENAME = "timing-intervals.json"
 
 _DEFAULT_INTERVALS: dict[str, int | float] = {
     "observer_interval_seconds": 60,
@@ -104,6 +108,34 @@ def default_user_data_dir() -> Path:
     if configured:
         return Path(configured).expanduser()
     return Path.home() / ".coco"
+
+
+def resolve_timing_config_path(
+    user_data_dir: Path,
+    timing_config_path: Path | None = None,
+) -> Path:
+    """Resolve PR #2's persisted timing intervals JSON file path.
+
+    Precedence:
+    1. Explicit ``timing_config_path`` argument.
+    2. ``COCO_TIMING_CONFIG_PATH`` environment variable (used by sensing_server
+       and desktop main process).
+    3. ``<user_data_dir>/timing-intervals-settings.json`` (desktop default) if it
+       exists, otherwise ``<user_data_dir>/timing-intervals.json`` (sensing
+       default) if it exists, falling back to the desktop filename.
+    """
+    if timing_config_path is not None:
+        return Path(timing_config_path).expanduser()
+    override = os.environ.get("COCO_TIMING_CONFIG_PATH", "").strip()
+    if override:
+        return Path(override).expanduser()
+    desktop_path = user_data_dir / _TIMING_INTERVALS_DESKTOP_FILENAME
+    if desktop_path.is_file():
+        return desktop_path
+    sensing_path = user_data_dir / _TIMING_INTERVALS_SENSING_FILENAME
+    if sensing_path.is_file():
+        return sensing_path
+    return desktop_path
 
 
 def _is_secret_key(key: str) -> bool:
@@ -322,6 +354,7 @@ def export_user_data(
     *,
     user_data_dir: Path | None = None,
     memory_db_path: Path | None = None,
+    timing_config_path: Path | None = None,
     tutor: Any | None = None,
     redact: bool = True,
 ) -> dict[str, Any]:
@@ -338,6 +371,12 @@ def export_user_data(
     for key, rel_path in _SETTINGS_FILES.items():
         if key == "intervals":
             raw_settings["intervals"] = _export_intervals(data_dir)
+            continue
+        if key == "timing_intervals":
+            timing_path = resolve_timing_config_path(data_dir, timing_config_path)
+            parsed = _read_json_file(timing_path)
+            if isinstance(parsed, dict):
+                raw_settings["timing_intervals"] = parsed
             continue
         parsed = _read_json_file(data_dir / rel_path)
         if parsed is not None:
@@ -823,6 +862,7 @@ def import_user_data(
     *,
     user_data_dir: Path | None = None,
     memory_db_path: Path | None = None,
+    timing_config_path: Path | None = None,
     conflict_strategy: ConflictStrategy = "merge",
     dry_run: bool = False,
     tutor: Any | None = None,
@@ -860,7 +900,11 @@ def import_user_data(
     for key, rel_path in _SETTINGS_FILES.items():
         if key not in incoming_settings or incoming_settings[key] is None:
             continue
-        target_path = data_dir / rel_path
+        target_path = (
+            resolve_timing_config_path(data_dir, timing_config_path)
+            if key == "timing_intervals"
+            else data_dir / rel_path
+        )
         existing_val = _read_json_file(target_path)
         next_val = _merge_preserving_secrets(
             existing_val,

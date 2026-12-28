@@ -8,8 +8,10 @@ import {
   readAndParseBundleFile,
   requestImportBundle,
   summarizeExportBundle,
+  syncImportedTimingIntervals,
   writeBundleAtomically,
 } from './data-transfer';
+import { DEFAULT_TIMING_INTERVALS } from '../../shared/timing-intervals';
 
 describe('main/services/data-transfer', () => {
   let tmpDir: string;
@@ -163,5 +165,75 @@ describe('main/services/data-transfer', () => {
       proposition_count: 0,
       has_user_memory: false,
     });
+  });
+
+  test('syncImportedTimingIntervals skips when timing_intervals was not applied', async () => {
+    const readIntervals = jest.fn(() => DEFAULT_TIMING_INTERVALS);
+    const applyToSensing = jest.fn();
+    const broadcast = jest.fn();
+
+    const result = await syncImportedTimingIntervals({
+      appliedSettings: ['profile', 'intervals'],
+      readIntervals,
+      applyToSensing,
+      broadcast,
+    });
+
+    expect(result).toBeNull();
+    expect(readIntervals).not.toHaveBeenCalled();
+    expect(applyToSensing).not.toHaveBeenCalled();
+    expect(broadcast).not.toHaveBeenCalled();
+  });
+
+  test('syncImportedTimingIntervals reloads, applies live, and broadcasts when applied', async () => {
+    const imported = {
+      ...DEFAULT_TIMING_INTERVALS,
+      capture_frame_interval_ms: 400,
+      observer_interval_seconds: 90,
+    };
+    const readIntervals = jest.fn(() => imported);
+    const applyToSensing = jest.fn(async (next) => next);
+    const broadcast = jest.fn();
+
+    const result = await syncImportedTimingIntervals({
+      appliedSettings: ['profile', 'timing_intervals'],
+      readIntervals,
+      applyToSensing,
+      broadcast,
+    });
+
+    expect(readIntervals).toHaveBeenCalledTimes(1);
+    expect(applyToSensing).toHaveBeenCalledWith(imported);
+    expect(broadcast).toHaveBeenCalledWith({
+      success: true,
+      intervals: imported,
+    });
+    expect(result).toEqual(imported);
+  });
+
+  test('syncImportedTimingIntervals still broadcasts disk values when sensing is offline', async () => {
+    const imported = {
+      ...DEFAULT_TIMING_INTERVALS,
+      event_debounce_ms: 1500,
+    };
+    const onError = jest.fn();
+    const broadcast = jest.fn();
+
+    const result = await syncImportedTimingIntervals({
+      appliedSettings: ['timing_intervals'],
+      readIntervals: () => imported,
+      applyToSensing: async () => {
+        throw new Error('ECONNREFUSED');
+      },
+      broadcast,
+      onError,
+    });
+
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(broadcast).toHaveBeenCalledWith({
+      success: true,
+      intervals: imported,
+    });
+    expect(result).toEqual(imported);
   });
 });
