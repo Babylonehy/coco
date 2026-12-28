@@ -301,10 +301,14 @@ async def screen_history_status():
             **(capture.status() if capture is not None else {"backend": "mss"}),
             "running": screen._task is not None and not screen._task.done(),
             "paused": screen.is_sensing_paused(),
-            "pause_reason": screen._activity_monitor.reason,
+            "pause_reason": getattr(screen, "pause_reason", None)
+            or getattr(getattr(screen, "_activity_monitor", None), "reason", None),
             "last_frame_at": latest,
             "frame_age_seconds": time.time() - latest if latest is not None else None,
         },
+        "exclusions": (
+            screen.get_exclusions() if hasattr(screen, "get_exclusions") else None
+        ),
         "bridge": history.status() if history is not None else None,
         "worker": worker,
     }
@@ -312,14 +316,25 @@ async def screen_history_status():
 
 class ObserverConfiguration(BaseModel):
     enabled: bool = Field(strict=True)
+    pause_capture: bool = False
 
 
 @app.post("/observer/config")
 async def configure_observer(request: ObserverConfiguration):
-    """Pause observer work while leaving capture and StreamEmbed running."""
+    """Pause observer work (and optionally capture/diffing/indexing via ``pause_capture``)."""
     if screen is None or streamer is None:
         raise HTTPException(503, "Screen observer is not running")
     async with _session_config_lock:
+        if not request.enabled and request.pause_capture and hasattr(screen, "set_paused"):
+            await screen.set_paused(True, reason="sleep")
+        elif (
+            request.enabled
+            and hasattr(screen, "set_paused")
+            and getattr(
+                getattr(screen, "_state_machine", None), "is_manually_paused", False
+            )
+        ):
+            await screen.set_paused(False)
         screen.set_observer_enabled(request.enabled)
         await streamer.observer_gate.set_enabled(request.enabled)
         if not request.enabled:
@@ -329,7 +344,68 @@ async def configure_observer(request: ObserverConfiguration):
             await progress_detector.start()
         else:
             await _start_progress_detector(None)
-    return {"enabled": streamer.observer_gate.enabled}
+    return {
+        "enabled": streamer.observer_gate.enabled,
+        "paused": screen.is_sensing_paused(),
+    }
+
+
+class SensingPauseRequest(BaseModel):
+    paused: bool = Field(strict=True)
+    reason: str = "sleep"
+
+
+@app.post("/sensing/pause")
+async def configure_sensing_pause(request: SensingPauseRequest):
+    """Engage or release true pause across capture, diffing, indexing, and segmentation."""
+    if screen is None or streamer is None:
+        raise HTTPException(503, "Screen observer is not running")
+    async with _session_config_lock:
+        if request.paused:
+            await screen.set_paused(True, reason=request.reason)
+            screen.set_observer_enabled(False)
+            await streamer.observer_gate.set_enabled(False)
+            if progress_detector is not None:
+                await progress_detector.stop()
+        else:
+            await screen.set_paused(False)
+            screen.set_observer_enabled(True)
+            await streamer.observer_gate.set_enabled(True)
+            if progress_detector is not None:
+                await progress_detector.start()
+            else:
+                await _start_progress_detector(None)
+    return {
+        "paused": screen.is_sensing_paused(),
+        "pause_reason": getattr(screen, "pause_reason", None),
+        "observer_enabled": streamer.observer_gate.enabled,
+    }
+
+
+class ExclusionsConfigRequest(BaseModel):
+    excluded_apps: list[str] | None = None
+    excluded_bundle_ids: list[str] | None = None
+    excluded_window_titles: list[str] | None = None
+
+
+@app.get("/sensing/exclusions")
+async def get_sensing_exclusions():
+    """Return the active app/window exclusion lists."""
+    if screen is None:
+        raise HTTPException(503, "Screen observer is not running")
+    return screen.get_exclusions()
+
+
+@app.post("/sensing/exclusions")
+async def update_sensing_exclusions(request: ExclusionsConfigRequest):
+    """Update excluded app names, bundle IDs, and window titles at runtime."""
+    if screen is None:
+        raise HTTPException(503, "Screen observer is not running")
+    return screen.set_exclusions(
+        excluded_apps=request.excluded_apps,
+        excluded_bundle_ids=request.excluded_bundle_ids,
+        excluded_window_titles=request.excluded_window_titles,
+    )
 
 
 class ScreenHistorySearchRequest(BaseModel):
@@ -840,7 +916,13 @@ async def _observer_ticker(interval_seconds: float) -> None:
     while True:
         try:
             await asyncio.sleep(interval_seconds)
-            if screen is None or streamer is None or not streamer.observer_gate.enabled:
+            if (
+                screen is None
+                or streamer is None
+                or not streamer.observer_gate.enabled
+                or screen.is_sensing_paused()
+                or screen._skip()
+            ):
                 continue
             ai_proc = _get_ai_processor()
             if ai_proc is None:
@@ -1130,6 +1212,7 @@ async def main_async(
         min_actions_threshold=min_actions_threshold,
         enable_hotkey=False,
         segment_processors=processors,
+        pause_predicate=screen.is_sensing_paused,
         observer_enabled=observer_enabled,
     )
 

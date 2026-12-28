@@ -60,3 +60,6 @@ records_debug*/
 
 exp/
 profiling/
+
+# Rust / PyO3 build artifacts
+lib/sensing/native/target/
