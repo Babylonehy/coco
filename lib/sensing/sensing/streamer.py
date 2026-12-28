@@ -443,6 +443,12 @@ class Streamer:
         # Running flag and task handle
         self._running = False
         self._task: asyncio.Task | None = None
+        self._wake_event = asyncio.Event()
+
+    def set_check_interval(self, seconds: float) -> None:
+        """Update the database check interval live and wake the worker loop."""
+        self.check_interval = seconds
+        self._wake_event.set()
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -569,7 +575,13 @@ class Streamer:
                     await self._process_actions()
             except Exception as e:
                 logger.error(f"Error processing actions: {e}", exc_info=True)
-            await asyncio.sleep(self.check_interval)
+            self._wake_event.clear()
+            try:
+                await asyncio.wait_for(
+                    self._wake_event.wait(), timeout=self.check_interval
+                )
+            except TimeoutError:
+                pass
 
     # ------------------------------------------------------------------
     # Core pipeline

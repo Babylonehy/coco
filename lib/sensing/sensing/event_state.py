@@ -170,6 +170,16 @@ class SensingStateMachine:
     # Keyboard burst state machine (O(1) JPEG encoding per burst)
     # ------------------------------------------------------------------
 
+    @property
+    def keyboard_timeout(self) -> float:
+        with self._lock:
+            return self._keyboard_timeout
+
+    def set_keyboard_timeout(self, timeout_seconds: float) -> None:
+        """Update keyboard burst grouping timeout live without dropping active state."""
+        with self._lock:
+            self._keyboard_timeout = float(timeout_seconds)
+
     def on_key_press(
         self,
         *,
