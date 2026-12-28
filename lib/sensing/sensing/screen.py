@@ -24,6 +24,7 @@ from screen_history.bridge import HistoryFrame, ScreenHistory
 from sensing.activity import SensingActivityMonitor
 from sensing.capture_client import CaptureClient
 from sensing.observer import Observer
+from sensing.timing_config import TimingIntervalsConfig
 
 _IS_MACOS = sys.platform == "darwin"
 
@@ -271,6 +272,12 @@ class Screen(Observer):
         # Custom thread pool to prevent exhaustion
         self._thread_pool = ThreadPoolExecutor(max_workers=self._MAX_WORKERS)
 
+        # Runtime-configurable timing intervals
+        self._capture_interval_ms: int = round(1000 / self._CAPTURE_FPS)
+        self._debounce_sec: float = self._DEBOUNCE_SEC
+        self._monitor_refresh_sec: float = self._MONITOR_REFRESH_SEC
+        self._screen_history_interval_seconds: float | None = None
+
         # Scroll filtering configuration
         self._scroll_debounce_sec = scroll_debounce_sec
         self._scroll_min_distance = scroll_min_distance
@@ -329,11 +336,27 @@ class Screen(Observer):
         # Adjust settings for high-DPI displays
         if self._detect_high_dpi():
             self._CAPTURE_FPS = 3  # Even lower FPS for high-DPI displays
+            self._capture_interval_ms = round(1000 / self._CAPTURE_FPS)
             self._MEMORY_CLEANUP_INTERVAL = 20  # More frequent cleanup
             if self.debug:
                 logging.getLogger("Screen").info(
                     "High-DPI display detected, using conservative settings"
                 )
+
+    def apply_timing_config(self, config: TimingIntervalsConfig) -> None:
+        """Apply validated timing intervals live without disrupting capture."""
+        self._capture_interval_ms = config.capture_frame_interval_ms
+        self._debounce_sec = config.event_debounce_ms / 1000.0
+        self._key_activity_timeout = config.keyboard_session_timeout_ms / 1000.0
+        self._scroll_debounce_sec = config.scroll_debounce_ms / 1000.0
+        self._idle_timeout = config.inactivity_timeout_seconds
+        self._activity_monitor.idle_timeout_seconds = (
+            config.sensing_sleep_timeout_seconds
+        )
+        self._monitor_refresh_sec = config.monitor_refresh_interval_ms / 1000.0
+        self._screen_history_interval_seconds = config.screen_history_interval_seconds
+        if self._screen_history is not None:
+            self._screen_history.interval = config.screen_history_interval_seconds
 
     def set_idle_timeout(self, timeout_seconds: float) -> None:
         """Update the idle timeout at runtime (e.g. from a session config request)."""
@@ -774,6 +797,11 @@ class Screen(Observer):
             if enabled:
                 if self._screen_history is None:
                     self._screen_history = ScreenHistory.from_env(enabled=True)
+                history_interval = getattr(
+                    self, "_screen_history_interval_seconds", None
+                )
+                if self._screen_history is not None and history_interval is not None:
+                    self._screen_history.interval = history_interval
             else:
                 history, self._screen_history = self._screen_history, None
                 if history is not None:
@@ -966,8 +994,6 @@ class Screen(Observer):
         else:
             log.addHandler(logging.NullHandler())
             log.propagate = False
-
-        CAP_FPS = self._CAPTURE_FPS
 
         loop = asyncio.get_running_loop()
 
@@ -1268,7 +1294,7 @@ class Screen(Observer):
                     self._debounce_handle = None
 
                 self._debounce_handle = loop.call_later(
-                    self._DEBOUNCE_SEC, debounce_flush
+                    self._debounce_sec, debounce_flush
                 )
 
             # ---- main capture loop ----
@@ -1301,7 +1327,10 @@ class Screen(Observer):
                     log.info("Screen observer resumed after user activity")
                 was_sensing_paused = False
 
-                if time.monotonic() - last_monitor_refresh >= self._MONITOR_REFRESH_SEC:
+                if (
+                    time.monotonic() - last_monitor_refresh
+                    >= self._monitor_refresh_sec
+                ):
                     try:
                         mons, _ = await self._refresh_monitor_topology(mons)
                     except Exception as exc:
@@ -1396,7 +1425,9 @@ class Screen(Observer):
 
                 # fps throttle
                 dt = time.time() - t0
-                await asyncio.sleep(max(0, (1 / CAP_FPS) - dt))
+                await asyncio.sleep(
+                    max(0.0, (self._capture_interval_ms / 1000.0) - dt)
+                )
 
             # shutdown
             mouse_listener.stop()

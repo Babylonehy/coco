@@ -1,5 +1,6 @@
 import PersonalizationCenter from './PersonalizationCenter';
 import SettingsPanel from './chat/SettingsPanel';
+import TimingIntervalsSettings from './chat/TimingIntervalsSettings';
 import McpSettings from './chat/McpSettings';
 import SkillWorkshopBanner from './chat/SkillWorkshopBanner';
 import TokenUsageSettings from './chat/TokenUsageSettings';
@@ -1630,6 +1631,7 @@ export default function SessionChatView() {
                         cocoSleeping,
                       }}
                     />
+                    <TimingIntervalsSettings />
                   </>
                 ),
                 models: <LocalModelSettings onUnsavedChanges={setHasPendingModelSave} />,
