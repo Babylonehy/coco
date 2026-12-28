@@ -10,7 +10,7 @@ import re
 import sys
 import time
 from collections import deque
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -19,11 +19,49 @@ from typing import Any, Literal
 import mss
 from PIL import Image
 from pydantic import BaseModel, Field
-from pynput import keyboard, mouse  # still synchronous
 from screen_history.bridge import HistoryFrame, ScreenHistory
 from sensing.activity import SensingActivityMonitor
 from sensing.capture_client import CaptureClient
+from sensing.event_state import PendingKeyFrame, SensingStateMachine
+from sensing.exclusions import (
+    AppExclusionFilter,
+    WindowInfo,
+    get_active_window_info,
+)
+from sensing.native_accel import (
+    FrameDiffer,
+    FrameDiffResult,
+    RegionMask,
+    extract_frame_bytes,
+    save_jpeg,
+)
 from sensing.observer import Observer
+
+try:
+    from pynput import keyboard, mouse  # still synchronous
+except ImportError:
+
+    class _UnavailableInputModule:
+        class Controller:
+            @property
+            def position(self) -> tuple[float, float]:
+                raise RuntimeError("pynput is not installed on this platform")
+
+        class Listener:
+            def __init__(self, *args: Any, **kwargs: Any) -> None:
+                pass
+
+            def start(self) -> None:
+                pass
+
+            def stop(self) -> None:
+                pass
+
+        class GlobalHotKeys(Listener):
+            pass
+
+    keyboard = _UnavailableInputModule()  # type: ignore[assignment]
+    mouse = _UnavailableInputModule()  # type: ignore[assignment]
 
 _IS_MACOS = sys.platform == "darwin"
 
@@ -247,6 +285,14 @@ class Screen(Observer):
         scroll_session_timeout: float = 2.0,
         enable_global_hotkey: bool = False,
         sensing_idle_timeout: float = 300.0,
+        excluded_apps: Iterable[str] | None = None,
+        excluded_bundle_ids: Iterable[str] | None = None,
+        excluded_window_titles: Iterable[str] | None = None,
+        active_window_provider: Callable[[], WindowInfo | None] | None = None,
+        diff_masks: Iterable[RegionMask | tuple[float, float, float, float]]
+        | None = None,
+        diff_cell_threshold: int = 12,
+        min_change_ratio: float = 0.0,
     ) -> None:
         self.screens_dir = os.path.abspath(os.path.expanduser(screenshots_dir))
         os.makedirs(self.screens_dir, exist_ok=True)
@@ -286,15 +332,31 @@ class Screen(Observer):
         self._pending_event: dict | None = None
         self._debounce_handle: asyncio.TimerHandle | None = None
 
-        # keyboard activity tracking
-        self._key_activity_start: float | None = None
+        # keyboard activity & pause state machine (decoupled from JPEG I/O)
         self._key_activity_timeout: float = (
             keyboard_timeout  # seconds of inactivity to consider session ended
         )
-        self._key_screenshots: list[
-            str
-        ] = []  # track intermediate screenshots for cleanup
         self._key_activity_lock = asyncio.Lock()
+        self._state_machine = SensingStateMachine(keyboard_timeout=keyboard_timeout)
+
+        # App/window exclusion filter (merges legacy skip_when_visible with
+        # configurable app names, bundle IDs, and window titles)
+        self._exclusion_filter = AppExclusionFilter.from_env(
+            excluded_apps=list(excluded_apps or []) + list(self._guard),
+            excluded_bundle_ids=excluded_bundle_ids,
+            excluded_window_titles=excluded_window_titles,
+        )
+        self._active_window_provider: Callable[[], WindowInfo | None] = (
+            active_window_provider or get_active_window_info
+        )
+
+        # Fast 64x36 grayscale grid frame differ with optional region masking
+        self._frame_differ = FrameDiffer(
+            masks=diff_masks,
+            cell_threshold=diff_cell_threshold,
+            min_change_ratio=min_change_ratio,
+        )
+        self._last_diff_results: dict[int, FrameDiffResult] = {}
 
         # scroll activity tracking
         self._scroll_last_time: float | None = None
@@ -351,14 +413,142 @@ class Screen(Observer):
         self._idle_triggered = False
 
     def is_sensing_paused(self) -> bool:
-        """Return whether capture is dormant because the laptop/user is idle."""
-        return self._activity_monitor.paused
+        """Return whether capture is paused (manual Sleep or idle/display sleep)."""
+        state_machine = getattr(self, "_state_machine", None)
+        if state_machine is not None and state_machine.is_paused:
+            return True
+        monitor = getattr(self, "_activity_monitor", None)
+        return bool(getattr(monitor, "paused", False))
+
+    @property
+    def pause_reason(self) -> str | None:
+        """Return the active pause reason, or None if sensing is active."""
+        state_machine = getattr(self, "_state_machine", None)
+        if state_machine is not None and state_machine.is_paused:
+            return state_machine.pause_reason
+        monitor = getattr(self, "_activity_monitor", None)
+        if monitor is not None and getattr(monitor, "paused", False):
+            return getattr(monitor, "reason", None)
+        return None
+
+    async def set_paused(self, paused: bool, reason: str = "sleep") -> None:
+        """Engage or release true pause (halts capture, diffing, and indexing).
+
+        On pause, any active keyboard burst is flushed cleanly and stale frame
+        buffers / diff baselines are cleared so resuming never pairs old frames
+        with new input.
+        """
+        state_machine = getattr(self, "_state_machine", None)
+        if paused:
+            pending = (
+                state_machine.pause(reason=reason)
+                if state_machine is not None
+                else None
+            )
+            if pending is not None:
+                await self._save_pending_key_frame(pending, "final")
+            self._pending_event = None
+            debounce_handle = getattr(self, "_debounce_handle", None)
+            if debounce_handle is not None:
+                debounce_handle.cancel()
+                self._debounce_handle = None
+            frame_lock = getattr(self, "_frame_lock", None)
+            if frame_lock is not None:
+                async with frame_lock:
+                    getattr(self, "_frames", {}).clear()
+                    getattr(self, "_frame_timestamps", {}).clear()
+            else:
+                getattr(self, "_frames", {}).clear()
+                getattr(self, "_frame_timestamps", {}).clear()
+            differ = getattr(self, "_frame_differ", None)
+            if differ is not None:
+                differ.reset()
+            getattr(self, "_last_diff_results", {}).clear()
+        else:
+            if state_machine is not None:
+                state_machine.resume()
+            self._pending_event = None
+            debounce_handle = getattr(self, "_debounce_handle", None)
+            if debounce_handle is not None:
+                debounce_handle.cancel()
+                self._debounce_handle = None
+            frame_lock = getattr(self, "_frame_lock", None)
+            if frame_lock is not None:
+                async with frame_lock:
+                    getattr(self, "_frames", {}).clear()
+                    getattr(self, "_frame_timestamps", {}).clear()
+            else:
+                getattr(self, "_frames", {}).clear()
+                getattr(self, "_frame_timestamps", {}).clear()
+            differ = getattr(self, "_frame_differ", None)
+            if differ is not None:
+                differ.reset()
+            getattr(self, "_last_diff_results", {}).clear()
+            self.reset_idle_timer()
+
+    async def pause(self, reason: str = "sleep") -> None:
+        """Enter true pause mode (alias for ``set_paused(True, reason=reason)``)."""
+        await self.set_paused(True, reason=reason)
+
+    async def resume(self) -> None:
+        """Resume sensing cleanly after pause (alias for ``set_paused(False)``)."""
+        await self.set_paused(False)
+
+    def set_exclusions(
+        self,
+        *,
+        excluded_apps: Iterable[str] | None = None,
+        excluded_bundle_ids: Iterable[str] | None = None,
+        excluded_window_titles: Iterable[str] | None = None,
+    ) -> dict[str, list[str]]:
+        """Update app/window exclusion lists at runtime."""
+        filt = getattr(self, "_exclusion_filter", None)
+        if filt is None:
+            filt = AppExclusionFilter()
+            self._exclusion_filter = filt
+        filt.update(
+            excluded_apps=excluded_apps,
+            excluded_bundle_ids=excluded_bundle_ids,
+            excluded_window_titles=excluded_window_titles,
+        )
+        return filt.to_dict()
+
+    def get_exclusions(self) -> dict[str, list[str]]:
+        """Return currently configured app/window exclusion rules."""
+        filt = getattr(self, "_exclusion_filter", None)
+        if filt is None:
+            return {
+                "excluded_apps": [],
+                "excluded_bundle_ids": [],
+                "excluded_window_titles": [],
+            }
+        return filt.to_dict()
+
+    def set_diff_masks(
+        self,
+        masks: Iterable[RegionMask | tuple[float, float, float, float]] | None,
+    ) -> None:
+        """Configure normalized exclusion masks for 64x36 frame diffing."""
+        differ = getattr(self, "_frame_differ", None)
+        if differ is not None:
+            differ.set_masks(list(masks) if masks is not None else [])
+
+    def get_last_diff(self, monitor_index: int) -> FrameDiffResult | None:
+        """Return the most recent 64x36 diff result for ``monitor_index``."""
+        return getattr(self, "_last_diff_results", {}).get(monitor_index)
 
     def _note_user_activity(self) -> bool:
-        """Record input, returning True if this input woke dormant sensing."""
+        """Record input, returning True if this input woke dormant sensing or sensing is manually paused."""
+        state_machine = getattr(self, "_state_machine", None)
+        if state_machine is not None and state_machine.is_manually_paused:
+            return True
         self._last_active_click_time = time.time()
         self._idle_triggered = False
-        return self._activity_monitor.note_activity()
+        woke_activity = self._activity_monitor.note_activity()
+        woke_sm = (
+            state_machine.note_user_activity() if state_machine is not None else False
+        )
+        return woke_activity or woke_sm
 
     def register_on_idle(self, callback):
         """Register a callback to be called when idle is detected."""
@@ -506,6 +696,10 @@ class Screen(Observer):
         async with self._frame_lock:
             self._frames.clear()
             getattr(self, "_frame_timestamps", {}).clear()
+        differ = getattr(self, "_frame_differ", None)
+        if differ is not None:
+            differ.reset()
+        getattr(self, "_last_diff_results", {}).clear()
 
         self._mons = refreshed
         self._topology_generation = getattr(self, "_topology_generation", 0) + 1
@@ -596,26 +790,32 @@ class Screen(Observer):
 
         return True
 
-    async def _cleanup_key_screenshots(self) -> None:
-        """Clean up intermediate keyboard screenshots, keeping only first and last."""
-        if len(self._key_screenshots) <= 2:
+    # ─────────────────────────────── I/O helpers
+    @staticmethod
+    def _encode_and_write_frame(
+        frame: Any,
+        path: str,
+        lossless: bool,
+    ) -> None:
+        """Encode and write a raw frame to disk (runs off the asyncio event loop)."""
+        if lossless:
+            image = Image.frombytes("RGB", (frame.width, frame.height), frame.rgb)
+            try:
+                image.save(path, "PNG", optimize=True)
+            finally:
+                del image
             return
 
-        # Keep first and last, delete the rest
-        to_delete = self._key_screenshots[1:-1]
-        self._key_screenshots = [self._key_screenshots[0], self._key_screenshots[-1]]
+        data, width, height, pixel_format = extract_frame_bytes(frame)
+        save_jpeg(
+            path,
+            data,
+            width,
+            height,
+            pixel_format=pixel_format,
+            quality=70,
+        )
 
-        for path in to_delete:
-            try:
-                await self._run_in_thread(os.remove, path)
-                if self.debug:
-                    logging.getLogger("Screen").info(
-                        f"Deleted intermediate screenshot: {path}"
-                    )
-            except OSError:
-                pass  # File might already be deleted
-
-    # ─────────────────────────────── I/O helpers
     async def _save_frame(
         self,
         frame,
@@ -627,7 +827,6 @@ class Screen(Observer):
         monitor: dict | None = None,
         monitor_index: int | None = None,
     ) -> tuple[str, str]:
-        # print(f"[SAVE FRAME] saving frame for tag: {tag}")
         ts = timestamp or f"{time.time():.5f}"
         save_dir = target_dir if target_dir is not None else self.screens_dir
         extension = "png" if lossless else "jpg"
@@ -638,25 +837,123 @@ class Screen(Observer):
                 f"index-{monitor_index}_"
             )
         path = os.path.join(save_dir, f"{ts}_{monitor_tag}{tag}.{extension}")
-        image = Image.frombytes("RGB", (frame.width, frame.height), frame.rgb)
+        await self._run_in_thread(self._encode_and_write_frame, frame, path, lossless)
+        return path, ts
 
-        if lossless:
-            await self._run_in_thread(image.save, path, "PNG", optimize=True)
+    async def _save_pending_key_frame(
+        self, pending: PendingKeyFrame, suffix: str
+    ) -> str:
+        """Encode and write a single keyboard session boundary frame (first or final)."""
+        path, _ = await self._save_frame(
+            pending.frame,
+            f"{pending.step}_{suffix}",
+            timestamp=pending.timestamp,
+            monitor=pending.monitor,
+            monitor_index=pending.monitor_index,
+        )
+        return path
+
+    async def _handle_key_event(
+        self,
+        key: Any,
+        typ: str,
+        *,
+        mons: list[dict] | None = None,
+        cursor_pos: tuple[float, float] | None = None,
+        now: float | None = None,
+    ) -> None:
+        """Process a key event using the O(1) keyboard-burst state machine.
+
+        Only the first keystroke of a burst encodes ``_first.jpg``. Subsequent
+        keystrokes update only the latest raw frame in memory; ``_final.jpg`` is
+        encoded once when the burst ends (timeout, rollover, pause, or shutdown).
+        """
+        if self._note_user_activity() or not self.observer_enabled:
+            return  # wait for a fresh frame after waking
+        if self.is_sensing_paused() or self._skip():
+            return
+
+        monitors = mons if mons is not None else getattr(self, "_mons", [])
+        if cursor_pos is None:
+            x, y = mouse.Controller().position
         else:
-            # Background sensing frames favor lower bandwidth. Deliberate
-            # hot-key captures use lossless PNG via ``lossless=True`` above.
-            await self._run_in_thread(
-                image.save,
-                path,
-                "JPEG",
-                quality=70,
-                optimize=True,
+            x, y = cursor_pos
+        idx = self._mon_for(x, y, monitors)
+        if idx is None:
+            return
+
+        log = logging.getLogger("Screen")
+        log.info(f"Key {typ}: {str(key)} on monitor {idx}")
+
+        step = f"key_{typ}({str(key)})"
+        await self.update_queue.put(Update(content=step, content_type="input_text"))
+
+        async with self._key_activity_lock:
+            async with self._frame_lock:
+                frame = self._frames.get(idx)
+                frame_timestamp = self._frame_timestamps.get(idx)
+            if frame is None:
+                return
+
+            monitor = (
+                monitors[idx - self._MON_START]
+                if 0 <= idx - self._MON_START < len(monitors)
+                else None
+            )
+            directive = self._state_machine.on_key_press(
+                step=step,
+                frame=frame,
+                timestamp=frame_timestamp,
+                monitor=monitor,
+                monitor_index=idx,
+                now=now,
             )
 
-        # Explicitly delete image object to free memory
-        del image
-        # print(f"[SAVE FRAME] saved frame to path: {path}")
-        return path, ts
+            if directive.flush_previous is not None:
+                final_path = await self._save_pending_key_frame(
+                    directive.flush_previous, "final"
+                )
+                log.info(
+                    f"Keyboard session rolled over, saved final screenshot: {final_path}"
+                )
+
+            if directive.first_frame is not None:
+                first_path = await self._save_pending_key_frame(
+                    directive.first_frame, "first"
+                )
+                log.info(
+                    f"Started new keyboard session, saved first screenshot: {first_path}"
+                )
+
+    async def _check_keyboard_timeout(self, now: float | None = None) -> str | None:
+        """Flush the pending final keyboard frame if the active burst timed out."""
+        state_machine = getattr(self, "_state_machine", None)
+        if state_machine is None:
+            return None
+        async with self._key_activity_lock:
+            pending = state_machine.check_key_timeout(now=now)
+            if pending is None:
+                return None
+            final_path = await self._save_pending_key_frame(pending, "final")
+            logging.getLogger("Screen").info(
+                f"Keyboard session ended, saved final screenshot: {final_path}"
+            )
+            return final_path
+
+    async def _flush_keyboard_session(self) -> str | None:
+        """Flush any active keyboard burst's final raw frame (used on shutdown/pause)."""
+        state_machine = getattr(self, "_state_machine", None)
+        if state_machine is None:
+            return None
+        async with self._key_activity_lock:
+            pending = state_machine.flush_key_session()
+            if pending is None:
+                return None
+            final_path = await self._save_pending_key_frame(pending, "final")
+            logging.getLogger("Screen").info(
+                f"Flushed keyboard session final screenshot: {final_path}"
+            )
+            return final_path
 
     async def capture_all_monitor_snapshots(self) -> list[MonitorSnapshot]:
         """Save the latest buffered frame for every connected display.
@@ -765,8 +1062,9 @@ class Screen(Observer):
         if self._debounce_handle:
             self._debounce_handle.cancel()
             self._debounce_handle = None
-        self._key_activity_start = None
-        self._key_screenshots = []
+        state_machine = getattr(self, "_state_machine", None)
+        if state_machine is not None:
+            state_machine.clear_key_session()
         self.reset_idle_timer()
 
     async def set_screen_history_enabled(self, enabled: bool) -> None:
@@ -807,9 +1105,21 @@ class Screen(Observer):
         if hasattr(self, "_thread_pool"):
             self._thread_pool.shutdown(wait=True)
 
-    # ─────────────────────────────── skip guard
+    # ─────────────────────────────── skip guard & app/window exclusion
     def _skip(self) -> bool:
-        return _is_app_visible(self._guard) if self._guard else False
+        guard = getattr(self, "_guard", None)
+        if guard and _is_app_visible(guard):
+            return True
+        exclusion_filter = getattr(self, "_exclusion_filter", None)
+        if exclusion_filter is not None and not exclusion_filter.is_empty:
+            provider = getattr(self, "_active_window_provider", get_active_window_info)
+            try:
+                active_window = provider()
+            except Exception:
+                active_window = None
+            if exclusion_filter.is_excluded(active_window):
+                return True
+        return False
 
     def _publish_history_frames(self, frames: list[HistoryFrame]) -> None:
         history = self._screen_history
@@ -1097,70 +1407,7 @@ class Screen(Observer):
 
             # ---- keyboard event reception ----
             async def key_event(key, typ: str):
-                if self._note_user_activity() or not self.observer_enabled:
-                    return  # wait for a fresh frame after waking
-                # Get current mouse position to determine active monitor
-                x, y = mouse.Controller().position
-                idx = self._mon_for(x, y, mons)
-                if idx is None:
-                    return
-
-                log.info(f"Key {typ}: {str(key)} on monitor {idx}")
-
-                step = f"key_{typ}({str(key)})"
-                await self.update_queue.put(
-                    Update(content=step, content_type="input_text")
-                )
-
-                async with self._key_activity_lock:
-                    current_time = time.time()
-
-                    # A display topology refresh intentionally clears the frame
-                    # cache. Ignore input during that brief transition and wait
-                    # for the capture loop to populate a frame for the display.
-                    async with self._frame_lock:
-                        frame = self._frames.get(idx)
-                        frame_timestamp = self._frame_timestamps.get(idx)
-                    if frame is None:
-                        return
-
-                    # Check if this is the start of a new keyboard session
-                    if (
-                        self._key_activity_start is None
-                        or current_time - self._key_activity_start
-                        > self._key_activity_timeout
-                    ):
-                        # Start new session - save first screenshot
-                        self._key_activity_start = current_time
-                        self._key_screenshots = []
-                        screenshot_path, _ = await self._save_frame(
-                            frame,
-                            f"{step}_first",
-                            timestamp=frame_timestamp,
-                            monitor=mons[idx - self._MON_START],
-                            monitor_index=idx,
-                        )
-                        self._key_screenshots.append(screenshot_path)
-                        log.info(
-                            f"Started new keyboard session, saved first screenshot: {screenshot_path}"
-                        )
-                    else:
-                        # Continue existing session - save intermediate screenshot
-                        screenshot_path, _ = await self._save_frame(
-                            frame,
-                            f"{step}_intermediate",
-                            timestamp=frame_timestamp,
-                            monitor=mons[idx - self._MON_START],
-                            monitor_index=idx,
-                        )
-                        self._key_screenshots.append(screenshot_path)
-                        log.info(
-                            f"Continued keyboard session, saved intermediate screenshot: {screenshot_path}"
-                        )
-
-                    # Schedule cleanup of previous intermediate screenshots
-                    if len(self._key_screenshots) > 2:
-                        asyncio.create_task(self._cleanup_key_screenshots())
+                await self._handle_key_event(key, typ, mons=mons)
 
             # ---- scroll event reception ----
             async def scroll_event(x: float, y: float, dx: float, dy: float):
@@ -1280,13 +1527,23 @@ class Screen(Observer):
             while self._running:  # flag from base class
                 t0 = time.time()
 
-                sensing_paused = self._activity_monitor.refresh()
+                activity_paused = self._activity_monitor.refresh()
+                pending_on_activity_pause = self._state_machine.sync_activity_pause(
+                    activity_paused, self._activity_monitor.reason
+                )
+                if pending_on_activity_pause is not None:
+                    await self._save_pending_key_frame(
+                        pending_on_activity_pause, "final"
+                    )
+
+                sensing_paused = self.is_sensing_paused()
                 if sensing_paused:
                     if not was_sensing_paused:
                         log.info(
-                            "Screen observer sleeping (%s)",
-                            self._activity_monitor.reason,
+                            "Screen observer paused (%s)",
+                            self.pause_reason,
                         )
+                        await self._flush_keyboard_session()
                         self._pending_event = None
                         if self._debounce_handle:
                             self._debounce_handle.cancel()
@@ -1294,12 +1551,28 @@ class Screen(Observer):
                         async with self._frame_lock:
                             self._frames.clear()
                             self._frame_timestamps.clear()
+                        self._frame_differ.reset()
+                        self._last_diff_results.clear()
                     was_sensing_paused = True
                     await asyncio.sleep(1.0)
                     continue
                 if was_sensing_paused:
-                    log.info("Screen observer resumed after user activity")
+                    log.info("Screen observer resumed cleanly")
+                    self._frame_differ.reset()
+                    self._last_diff_results.clear()
                 was_sensing_paused = False
+
+                # Skip capture, diffing, and indexing while an excluded app/window is active
+                if self._skip():
+                    await self._flush_keyboard_session()
+                    async with self._frame_lock:
+                        self._frames.clear()
+                        self._frame_timestamps.clear()
+                    self._frame_differ.reset()
+                    self._last_diff_results.clear()
+                    dt = time.time() - t0
+                    await asyncio.sleep(max(0, (1 / CAP_FPS) - dt))
+                    continue
 
                 if time.monotonic() - last_monitor_refresh >= self._MONITOR_REFRESH_SEC:
                     try:
@@ -1327,10 +1600,22 @@ class Screen(Observer):
                             )
                         continue
 
+                    try:
+                        diff_result = await self._run_in_thread(
+                            self._frame_differ.check_frame, idx, frame
+                        )
+                        self._last_diff_results[idx] = diff_result
+                    except Exception:
+                        diff_result = None
+
                     async with self._frame_lock:
                         self._frames[idx] = frame
                         self._frame_timestamps[idx] = f"{time.time():.5f}"
-                        if self._screen_history is not None:
+                        if self._screen_history is not None and (
+                            diff_result is None
+                            or self._frame_differ.min_change_ratio <= 0.0
+                            or diff_result.exceeds(self._frame_differ.min_change_ratio)
+                        ):
                             history_frames.append(
                                 HistoryFrame(
                                     frame=frame,
@@ -1351,36 +1636,15 @@ class Screen(Observer):
 
                 self._publish_history_frames(history_frames)
 
-                # Check for keyboard session timeout
-                current_time = time.time()
-                if (
-                    self._key_activity_start is not None
-                    and current_time - self._key_activity_start
-                    > self._key_activity_timeout
-                    and len(self._key_screenshots) > 1
-                ):
-                    # Session ended - rename last screenshot to indicate it's the final one
-                    async with self._key_activity_lock:
-                        if len(self._key_screenshots) > 1:
-                            last_path = self._key_screenshots[-1]
-                            final_path = last_path.replace("_intermediate", "_final")
-                            try:
-                                await self._run_in_thread(
-                                    os.rename, last_path, final_path
-                                )
-                                self._key_screenshots[-1] = final_path
-                                log.info(
-                                    f"Keyboard session ended, renamed final screenshot: {final_path}"
-                                )
-                            except OSError:
-                                pass
-                        self._key_activity_start = None
-                        self._key_screenshots = []
+                # Check for keyboard session timeout (encodes _final.jpg once)
+                await self._check_keyboard_timeout()
 
                 now = time.time()
                 # Check for idle state
                 if (
                     self.observer_enabled
+                    and not self.is_sensing_paused()
+                    and not self._skip()
                     and now - self._last_active_click_time > self._idle_timeout
                     and not self._idle_triggered
                 ):
@@ -1405,19 +1669,8 @@ class Screen(Observer):
             if hotkey_listener is not None:
                 hotkey_listener.stop()
 
-            # Final cleanup of any remaining keyboard session
-            if self._key_activity_start is not None and len(self._key_screenshots) > 1:
-                async with self._key_activity_lock:
-                    last_path = self._key_screenshots[-1]
-                    final_path = last_path.replace("_intermediate", "_final")
-                    try:
-                        await self._run_in_thread(os.rename, last_path, final_path)
-                        log.info(
-                            f"Final keyboard session cleanup, renamed: {final_path}"
-                        )
-                    except OSError:
-                        pass
-                    await self._cleanup_key_screenshots()
+            # Final flush of any remaining keyboard session (encodes _final.jpg once)
+            await self._flush_keyboard_session()
 
             # if self._debounce_handle:
             #     self._debounce_handle.cancel()
