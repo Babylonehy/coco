@@ -49,7 +49,22 @@ CREATE TABLE observations (
   - `POST /actions/query`: Query actions by time range (returns actions, states, time_info)
   - `POST /observe/user_prompt`: Capture screenshot and generate observation for a user prompt
   - `POST /session`: Configure streamer for a new session.
+  - `POST /sensing/pause`: Engage or release true pause (halts screen capture, 64×36 frame diffing, screen-history indexing, DB polling/segmentation, and observer ticks, and resumes cleanly without stale state).
+  - `GET /sensing/exclusions` & `POST /sensing/exclusions`: Inspect or update excluded app names, bundle IDs, and window titles at runtime (also configurable via `COCO_EXCLUDED_APPS`, `COCO_EXCLUDED_BUNDLE_IDS`, `COCO_EXCLUDED_WINDOW_TITLES`).
   - Also exposes streaming (`GET /events/pause/stream`, `GET /observations/stream`), feedback (`POST /feedback`), hotkey-capture (Ctrl/Command + Shift + Space), and session-end endpoints.
+
+#### Optional Rust (PyO3) Native Accelerator (`lib/sensing/native/`)
+
+`sensing/native_accel.py` accelerates 64×36 grayscale grid frame diffing (with region masking) and GIL-releasing BGRA/RGB-to-JPEG encoding via the optional `_sensing_native` PyO3 crate. When the native extension is not compiled, it transparently falls back to a parity-tested NumPy/Pillow implementation so dev setups and tests work out of the box.
+
+To build and install the native extension locally:
+```bash
+maturin develop --release -m lib/sensing/native/Cargo.toml
+```
+To run Rust unit tests:
+```bash
+cargo test --manifest-path lib/sensing/native/Cargo.toml
+```
 
 Semantic observer outputs are also persisted to the shared local memory database.
 The everyday-support tutor can retrieve relevant long-term context and bounded

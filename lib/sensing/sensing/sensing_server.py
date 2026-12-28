@@ -33,6 +33,13 @@ from sensing.segment_processor import (
     WorkflowInductionProcessor,
 )
 from sensing.streamer import Streamer
+from sensing.timing_config import (
+    TimingConfigStore,
+    TimingIntervalsConfig,
+    TimingIntervalsResponse,
+    TimingIntervalsUpdate,
+    build_timing_intervals_response,
+)
 
 logger = init_logger(__name__)
 
@@ -223,6 +230,10 @@ _progress_log_path: str = "logs/progress_judgments.jsonl"
 _judge_enabled: bool = False
 # Always-on, time-driven observation tick (decoupled from action accumulation).
 observer_ticker_task: asyncio.Task | None = None
+_observer_ticker_wake_event: asyncio.Event | None = None
+_timing_config: TimingIntervalsConfig = TimingIntervalsConfig()
+_timing_config_store: TimingConfigStore = TimingConfigStore()
+_timing_config_lock = asyncio.Lock()
 _session_config_lock = asyncio.Lock()
 _active_session_id: str | None = None
 _active_session_scenario: str | None = None
@@ -301,10 +312,14 @@ async def screen_history_status():
             **(capture.status() if capture is not None else {"backend": "mss"}),
             "running": screen._task is not None and not screen._task.done(),
             "paused": screen.is_sensing_paused(),
-            "pause_reason": screen._activity_monitor.reason,
+            "pause_reason": getattr(screen, "pause_reason", None)
+            or getattr(getattr(screen, "_activity_monitor", None), "reason", None),
             "last_frame_at": latest,
             "frame_age_seconds": time.time() - latest if latest is not None else None,
         },
+        "exclusions": (
+            screen.get_exclusions() if hasattr(screen, "get_exclusions") else None
+        ),
         "bridge": history.status() if history is not None else None,
         "worker": worker,
     }
@@ -312,14 +327,25 @@ async def screen_history_status():
 
 class ObserverConfiguration(BaseModel):
     enabled: bool = Field(strict=True)
+    pause_capture: bool = False
 
 
 @app.post("/observer/config")
 async def configure_observer(request: ObserverConfiguration):
-    """Pause observer work while leaving capture and StreamEmbed running."""
+    """Pause observer work (and optionally capture/diffing/indexing via ``pause_capture``)."""
     if screen is None or streamer is None:
         raise HTTPException(503, "Screen observer is not running")
     async with _session_config_lock:
+        if not request.enabled and request.pause_capture and hasattr(screen, "set_paused"):
+            await screen.set_paused(True, reason="sleep")
+        elif (
+            request.enabled
+            and hasattr(screen, "set_paused")
+            and getattr(
+                getattr(screen, "_state_machine", None), "is_manually_paused", False
+            )
+        ):
+            await screen.set_paused(False)
         screen.set_observer_enabled(request.enabled)
         await streamer.observer_gate.set_enabled(request.enabled)
         if not request.enabled:
@@ -329,7 +355,68 @@ async def configure_observer(request: ObserverConfiguration):
             await progress_detector.start()
         else:
             await _start_progress_detector(None)
-    return {"enabled": streamer.observer_gate.enabled}
+    return {
+        "enabled": streamer.observer_gate.enabled,
+        "paused": screen.is_sensing_paused(),
+    }
+
+
+class SensingPauseRequest(BaseModel):
+    paused: bool = Field(strict=True)
+    reason: str = "sleep"
+
+
+@app.post("/sensing/pause")
+async def configure_sensing_pause(request: SensingPauseRequest):
+    """Engage or release true pause across capture, diffing, indexing, and segmentation."""
+    if screen is None or streamer is None:
+        raise HTTPException(503, "Screen observer is not running")
+    async with _session_config_lock:
+        if request.paused:
+            await screen.set_paused(True, reason=request.reason)
+            screen.set_observer_enabled(False)
+            await streamer.observer_gate.set_enabled(False)
+            if progress_detector is not None:
+                await progress_detector.stop()
+        else:
+            await screen.set_paused(False)
+            screen.set_observer_enabled(True)
+            await streamer.observer_gate.set_enabled(True)
+            if progress_detector is not None:
+                await progress_detector.start()
+            else:
+                await _start_progress_detector(None)
+    return {
+        "paused": screen.is_sensing_paused(),
+        "pause_reason": getattr(screen, "pause_reason", None),
+        "observer_enabled": streamer.observer_gate.enabled,
+    }
+
+
+class ExclusionsConfigRequest(BaseModel):
+    excluded_apps: list[str] | None = None
+    excluded_bundle_ids: list[str] | None = None
+    excluded_window_titles: list[str] | None = None
+
+
+@app.get("/sensing/exclusions")
+async def get_sensing_exclusions():
+    """Return the active app/window exclusion lists."""
+    if screen is None:
+        raise HTTPException(503, "Screen observer is not running")
+    return screen.get_exclusions()
+
+
+@app.post("/sensing/exclusions")
+async def update_sensing_exclusions(request: ExclusionsConfigRequest):
+    """Update excluded app names, bundle IDs, and window titles at runtime."""
+    if screen is None:
+        raise HTTPException(503, "Screen observer is not running")
+    return screen.set_exclusions(
+        excluded_apps=request.excluded_apps,
+        excluded_bundle_ids=request.excluded_bundle_ids,
+        excluded_window_titles=request.excluded_window_titles,
+    )
 
 
 class ScreenHistorySearchRequest(BaseModel):
@@ -417,6 +504,48 @@ async def set_observer_model(req: ObserverModelRequest):
     logger.info(f"Observer model updated: {req.model}")
     total = await streamer.get_total_stored_actions() if streamer else 0
     return StatusResponse(status="ok", total_actions=total)
+
+
+def _apply_timing_config_live(config: TimingIntervalsConfig) -> None:
+    """Apply validated timing intervals to running services without resetting sessions."""
+    global _timing_config
+    _timing_config = config
+    if screen is not None:
+        screen.apply_timing_config(config)
+    if streamer is not None:
+        streamer.set_check_interval(config.streamer_check_interval_seconds)
+    if _observer_ticker_wake_event is not None:
+        _observer_ticker_wake_event.set()
+
+
+@app.get("/config/timing-intervals", response_model=TimingIntervalsResponse)
+async def get_timing_intervals():
+    """Return the active timing intervals, defaults, and safety bounds."""
+    return build_timing_intervals_response(_timing_config)
+
+
+@app.put("/config/timing-intervals", response_model=TimingIntervalsResponse)
+@app.post("/config/timing-intervals", response_model=TimingIntervalsResponse)
+async def update_timing_intervals(update: TimingIntervalsUpdate):
+    """Validate, persist, and live-apply updated timing intervals."""
+    async with _timing_config_lock:
+        merged = _timing_config.model_dump()
+        merged.update(update.model_dump(exclude_none=True))
+        validated = TimingIntervalsConfig.model_validate(merged)
+        persisted = _timing_config_store.save(validated)
+        _apply_timing_config_live(persisted)
+        logger.info("Timing intervals updated live: %s", persisted.model_dump())
+        return build_timing_intervals_response(persisted)
+
+
+@app.post("/config/timing-intervals/reset", response_model=TimingIntervalsResponse)
+async def reset_timing_intervals():
+    """Reset all timing intervals to their safe defaults and apply live."""
+    async with _timing_config_lock:
+        persisted = _timing_config_store.reset()
+        _apply_timing_config_live(persisted)
+        logger.info("Timing intervals reset to defaults")
+        return build_timing_intervals_response(persisted)
 
 
 @app.post("/actions/query", response_model=ActionsResponse)
@@ -818,34 +947,60 @@ def _get_ai_processor() -> AiTutoringProcessor | None:
     return None
 
 
-async def _observer_ticker(interval_seconds: float) -> None:
+async def _observer_ticker(interval_seconds: float | None = None) -> None:
     """Always-on, time-driven observation tick.
 
-    Every ``interval_seconds`` we capture a fresh screenshot and produce an
-    observation — but only if the user has been active within the last
-    ~2 intervals. This decouples observation cadence from action accumulation
-    (the snapshot buffer), so low-distinct-action activity like scrolling and
-    short tasks get timely observations. A static/idle screen is skipped to
-    avoid burning VLM calls — true idle is covered by the screen ``pause`` path.
+    Every ``interval_seconds`` (or live ``_timing_config.observer_interval_seconds``)
+    we capture a fresh screenshot and produce an observation — but only if the
+    user has been active within the last ~2 intervals. This decouples
+    observation cadence from action accumulation (the snapshot buffer), so
+    low-distinct-action activity like scrolling and short tasks get timely
+    observations. A static/idle screen is skipped to avoid burning VLM calls —
+    true idle is covered by the screen ``pause`` path.
 
     Scrolling counts as activity (it refreshes the screen's last-active
     timestamp) even though it logs almost no action segments, which is exactly
     why a time-driven tick catches it where the action path does not.
     """
-    activity_window = max(interval_seconds * 2, interval_seconds + 5.0)
+    global _observer_ticker_wake_event
+    wake_event = asyncio.Event()
+    _observer_ticker_wake_event = wake_event
+
+    def _current_interval() -> float:
+        return (
+            _timing_config.observer_interval_seconds
+            if interval_seconds is None
+            else interval_seconds
+        )
+
+    initial_interval = _current_interval()
     logger.info(
-        f"Observer ticker started (interval={interval_seconds}s, "
-        f"activity_window={activity_window}s)"
+        f"Observer ticker started (interval={initial_interval}s, "
+        f"activity_window={max(initial_interval * 2, initial_interval + 5.0)}s)"
     )
     while True:
         try:
-            await asyncio.sleep(interval_seconds)
-            if screen is None or streamer is None or not streamer.observer_gate.enabled:
+            current_interval = _current_interval()
+            wake_event.clear()
+            try:
+                await asyncio.wait_for(wake_event.wait(), timeout=current_interval)
+                # Woken by a live timing config update — restart wait with new interval.
+                continue
+            except TimeoutError:
+                pass
+            if (
+                screen is None
+                or streamer is None
+                or not streamer.observer_gate.enabled
+                or screen.is_sensing_paused()
+                or screen._skip()
+            ):
                 continue
             ai_proc = _get_ai_processor()
             if ai_proc is None:
                 continue
             # Skip when the user has been idle — the pause path handles that.
+            activity_window = max(current_interval * 2, current_interval + 5.0)
             if time.time() - screen.get_last_active_click_time() > activity_window:
                 continue
             image_path, timestamp = await screen._inspect()
@@ -1037,13 +1192,23 @@ async def main_async(
 
     _progress_log_path = _os.path.expanduser(f"{session_dir}/progress_judgments.jsonl")
 
-    # Initialize screen observer
+    # Initialize screen observer and load persisted timing intervals
+    startup_fallback_data = TimingIntervalsConfig().model_dump()
+    if 2.0 <= check_interval <= 300.0:
+        startup_fallback_data["streamer_check_interval_seconds"] = check_interval
+    if 5.0 <= observer_interval_seconds <= 600.0:
+        startup_fallback_data["observer_interval_seconds"] = observer_interval_seconds
+    startup_timing = _timing_config_store.load(
+        fallback=TimingIntervalsConfig.model_validate(startup_fallback_data)
+    )
+
     observer_enabled = os.environ.get("COCO_OBSERVER_ENABLED", "1") != "0"
     screen = Screen(
         screenshots_dir=screenshot_dir,
         debug=False,
         enable_global_hotkey=False,
     )
+    screen.apply_timing_config(startup_timing)
 
     screen.set_observer_enabled(observer_enabled)
 
@@ -1126,12 +1291,14 @@ async def main_async(
     streamer = Streamer(
         db_path=db_path,
         screenshot_dir=screenshot_dir,
-        check_interval=check_interval,
+        check_interval=startup_timing.streamer_check_interval_seconds,
         min_actions_threshold=min_actions_threshold,
         enable_hotkey=False,
         segment_processors=processors,
+        pause_predicate=screen.is_sensing_paused,
         observer_enabled=observer_enabled,
     )
+    _apply_timing_config_live(startup_timing)
 
     try:
         if memory_engine is not None:
@@ -1154,9 +1321,7 @@ async def main_async(
             # Always-on, time-driven observation tick (covers scrolling / short
             # tasks that the action-accumulation path misses).
             if ai_tutoring and observer_interval_seconds > 0:
-                observer_ticker_task = asyncio.create_task(
-                    _observer_ticker(observer_interval_seconds)
-                )
+                observer_ticker_task = asyncio.create_task(_observer_ticker())
             await asyncio.gather(
                 streamer.start(),
                 start_fastapi_server(port=port),

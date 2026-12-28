@@ -6,6 +6,7 @@ import { PersonalizationScheduler } from './services/personalization-scheduler';
 import { DailyMemoryDraftService } from './services/daily-memory-drafts';
 import { searchObserverMemory } from './services/observer-memory-search';
 import ScreenHistorySettings from './services/screen-history-settings';
+import TimingIntervalsSettings from './services/timing-intervals-settings';
 import { readScreenHistoryImage, screenHistoryDir } from './services/screen-history-image';
 import { PersonalizationCenterService } from './services/personalization-center';
 import { EveningPersonalizationScheduler } from './services/evening-personalization-scheduler';
@@ -2529,7 +2530,10 @@ ipcMain.handle(
             runtime.config.sensing.model,
           );
         }
-        serviceManager.configureServiceEnv('sensing-server', { COCO_SCREEN_HISTORY_ENABLED: screenHistorySettings.read() ? '1' : '0' });
+        serviceManager.configureServiceEnv('sensing-server', {
+          COCO_SCREEN_HISTORY_ENABLED: screenHistorySettings.read() ? '1' : '0',
+          COCO_TIMING_CONFIG_PATH: timingIntervalsSettings.getPath(),
+        });
         startModelServices(
           serviceManager,
           runtime.config.sensing?.model ?? '',
@@ -2748,6 +2752,7 @@ ipcMain.handle('get-personalization-status', () => ({
 }));
 
 const screenHistorySettings = new ScreenHistorySettings(() => path.join(app.getPath('userData'), 'screen-history-settings.json'));
+const timingIntervalsSettings = new TimingIntervalsSettings(() => path.join(app.getPath('userData'), 'timing-intervals-settings.json'));
 
 function historyRoot() {
   return screenHistoryDir(process.env, app.getPath('userData'));
@@ -2828,6 +2833,61 @@ ipcMain.handle('set-screen-history-enabled', async (_event, input: { enabled?: u
     return settings;
   } catch {
     return { success: false, error: 'Screenshot history could not be changed. Check that Coco is running and try again.' };
+  }
+});
+
+ipcMain.handle('get-timing-intervals', () => {
+  try {
+    return { success: true, intervals: timingIntervalsSettings.read() };
+  } catch {
+    return { success: false, error: 'Timing interval settings could not be read.' };
+  }
+});
+
+ipcMain.handle('update-timing-intervals', async (_event, input: Record<string, unknown> = {}) => {
+  try {
+    const intervals = await timingIntervalsSettings.update(input, async (next) => {
+      if (servicesStarted && sensingEnabled) {
+        const { data } = await axios.put(
+          `http://127.0.0.1:${process.env.SENSING_PORT || '8080'}/config/timing-intervals`,
+          next,
+          { timeout: 15000 },
+        );
+        if (data?.intervals) return data.intervals;
+      }
+      return next;
+    });
+    const payload = { success: true, intervals };
+    BrowserWindow.getAllWindows().forEach((window) => window.webContents.send('timing-intervals-changed', payload));
+    return payload;
+  } catch (error) {
+    const message = axios.isAxiosError(error)
+      ? 'Could not apply timing intervals to the running sensing service. Check that Coco is running and try again.'
+      : error instanceof Error
+        ? error.message
+        : 'Timing intervals could not be updated.';
+    return { success: false, error: message };
+  }
+});
+
+ipcMain.handle('reset-timing-intervals', async () => {
+  try {
+    const intervals = await timingIntervalsSettings.reset(async (defaults) => {
+      if (servicesStarted && sensingEnabled) {
+        const { data } = await axios.post(
+          `http://127.0.0.1:${process.env.SENSING_PORT || '8080'}/config/timing-intervals/reset`,
+          {},
+          { timeout: 15000 },
+        );
+        if (data?.intervals) return data.intervals;
+      }
+      return defaults;
+    });
+    const payload = { success: true, intervals };
+    BrowserWindow.getAllWindows().forEach((window) => window.webContents.send('timing-intervals-changed', payload));
+    return payload;
+  } catch {
+    return { success: false, error: 'Timing intervals could not be reset. Check that Coco is running and try again.' };
   }
 });
 
@@ -4456,7 +4516,10 @@ const startObserver = () => {
         true,
       );
     }
-    serviceManager.configureServiceEnv('sensing-server', { COCO_SCREEN_HISTORY_ENABLED: screenHistorySettings.read() ? '1' : '0' });
+    serviceManager.configureServiceEnv('sensing-server', {
+      COCO_SCREEN_HISTORY_ENABLED: screenHistorySettings.read() ? '1' : '0',
+      COCO_TIMING_CONFIG_PATH: timingIntervalsSettings.getPath(),
+    });
     startModelServices(serviceManager, observerModel, isCocoSleeping());
     const recordsRoot = path.join(app.getPath('userData'), 'coco-records');
     const stateRoot = path.join(app.getPath('userData'), 'personalization');
