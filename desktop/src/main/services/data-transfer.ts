@@ -43,8 +43,9 @@ export function summarizeExportBundle(
     memory.knowledge && typeof memory.knowledge === 'object'
       ? memory.knowledge
       : {};
-  return {
-    schema_version: Number(bundle.schema_version ?? 1),
+  const schemaVersion = Number(bundle.schema_version ?? 1);
+  const summary: DataExportSummary = {
+    schema_version: schemaVersion,
     exported_at: String(bundle.exported_at ?? ''),
     redacted_secrets: bundle.redacted_secrets !== false,
     redacted_secrets_count: Number(bundle.redacted_secrets_count ?? 0),
@@ -66,6 +67,58 @@ export function summarizeExportBundle(
       typeof memory.evolved_memory === 'string' &&
       memory.evolved_memory.trim().length > 0,
   };
+
+  if (schemaVersion >= 2 || bundle.manifest || bundle.format) {
+    const manifest =
+      bundle.manifest && typeof bundle.manifest === 'object'
+        ? bundle.manifest
+        : {};
+    const counts =
+      manifest.counts && typeof manifest.counts === 'object'
+        ? manifest.counts
+        : {};
+    const sessionRecords =
+      bundle.session_records && typeof bundle.session_records === 'object'
+        ? bundle.session_records
+        : {};
+    const personalization =
+      bundle.personalization && typeof bundle.personalization === 'object'
+        ? bundle.personalization
+        : {};
+    const screenHistory =
+      bundle.screen_history && typeof bundle.screen_history === 'object'
+        ? bundle.screen_history
+        : {};
+
+    if (typeof bundle.format === 'string' && bundle.format) {
+      summary.format = bundle.format;
+    }
+    if (Array.isArray(manifest.sections)) {
+      summary.sections = manifest.sections.map(String);
+    }
+    summary.session_count = Number(
+      counts.session_records?.sessions ??
+        (Array.isArray(sessionRecords.sessions)
+          ? sessionRecords.sessions.length
+          : 0),
+    );
+    summary.feedback_count = Number(counts.session_records?.feedback ?? 0);
+    summary.personalization_signals_count = Number(
+      counts.personalization?.signals ??
+        (Array.isArray(personalization.signals)
+          ? personalization.signals.length
+          : 0),
+    );
+    summary.screen_history_frames_count = Number(
+      counts.screen_history?.frames ??
+        (Array.isArray(screenHistory.frames) ? screenHistory.frames.length : 0),
+    );
+    if (typeof manifest.checksums?.bundle === 'string') {
+      summary.checksum = manifest.checksums.bundle;
+    }
+  }
+
+  return summary;
 }
 
 export function writeBundleAtomically(filePath: string, bundle: unknown): void {

@@ -20,6 +20,7 @@ from proactive_tutor.data_transfer import (
     ConflictStrategy,
     default_user_data_dir,
     export_user_data,
+    get_export_schema,
     import_user_data,
 )
 from proactive_tutor.html_executor import VIZ_ROOT, VizResult, save_html_visualization
@@ -976,9 +977,15 @@ class DataImportRequest(BaseModel):
     dry_run: bool = False
 
 
+@app.get("/data/export/schema")
+async def export_data_schema():
+    """Return the formal JSON Schema (Draft 2020-12) for Coco v2 data exports."""
+    return get_export_schema()
+
+
 @app.get("/data/export")
 async def export_data(redact_secrets: bool = Query(default=True)):
-    """Export versioned user settings, intervals, conversations, and memory/knowledge."""
+    """Export standardized v2 user settings, intervals, conversations, memory, records, personalization, sensing, screen history, and runtime data."""
     try:
         return await asyncio.to_thread(
             export_user_data,

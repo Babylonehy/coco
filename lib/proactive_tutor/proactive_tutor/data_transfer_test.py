@@ -12,12 +12,18 @@ from memory.store import MemoryStore
 from proactive_tutor import tutor_server
 from proactive_tutor.data_transfer import (
     APP_ID,
+    EXPORT_FORMAT,
     REDACTED_PLACEHOLDER,
     SCHEMA_VERSION,
+    V2_DATA_SECTIONS,
     BundleValidationError,
     export_user_data,
+    get_export_schema,
     import_user_data,
     redact_secrets,
+    refresh_bundle_manifest,
+    validate_import_bundle,
+    verify_manifest_checksums,
 )
 
 
@@ -347,6 +353,7 @@ def test_conflict_handling_merge_deduplicates_and_overwrite_replaces(
     bundle["conversations"][0]["messages"].append(
         {"id": "m-3", "role": "user", "text": "Thanks, that fixed it!"}
     )
+    refresh_bundle_manifest(bundle)
 
     merge_res = import_user_data(
         bundle, user_data_dir=dst_dir, memory_db_path=dst_db, conflict_strategy="merge"
@@ -536,4 +543,591 @@ def test_invalid_timing_intervals_setting_rejected(tmp_path: Path) -> None:
             user_data_dir=tmp_path / "dst",
             memory_db_path=tmp_path / "dst.db",
         )
+
+
+def _seed_full_v2_workspace(root: Path, db_path: Path) -> None:
+    """Seed all v1 + v2 backend data stores in *root* and *db_path*."""
+    import sqlite3
+
+    _seed_workspace(root, db_path)
+
+    # 1. Session & activity records (coco-records/session_* + activity-history.jsonl)
+    sess_dir = root / "coco-records" / "session_20261228_100000"
+    sess_dir.mkdir(parents=True, exist_ok=True)
+    (sess_dir / "manifest.json").write_text(
+        json.dumps({"sessions": {"sess-1": {"scenario": "everyday_support"}}}),
+        encoding="utf-8",
+    )
+    (sess_dir / "observations.jsonl").write_text(
+        json.dumps(
+            {
+                "observation_id": "rec-obs-1",
+                "session_id": "sess-1",
+                "ts": 1700000010.0,
+                "type": "screen",
+                "observer_output": "User editing Python tests",
+                "screenshot_paths": ["/tmp/ephemeral.png"],
+                "retained_screenshots": [],
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    (sess_dir / "feedback.jsonl").write_text(
+        "\n".join(
+            [
+                json.dumps(
+                    {
+                        "ts": 1700000015.0,
+                        "session_id": "sess-1",
+                        "kind": "thumbs_up",
+                        "surface": "bubble",
+                        "observation_id": "rec-obs-1",
+                    }
+                ),
+                json.dumps(
+                    {
+                        "ts": 1700000025.0,
+                        "session_id": "sess-1",
+                        "kind": "dismiss",
+                        "surface": "bubble",
+                        "observation_id": "rec-obs-2",
+                    }
+                ),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    (sess_dir / "tutor_calls.jsonl").write_text(
+        json.dumps(
+            {
+                "session_id": "sess-1",
+                "ts": 1700000020.0,
+                "trigger": "user_prompt",
+                "scenario": "everyday_support",
+                "model": "claude-sonnet-4-5",
+                "tutor_input": "Explain pytest fixtures",
+                "tutor_output": "Fixtures provide reusable setup.",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    (sess_dir / "decisions.jsonl").write_text(
+        json.dumps(
+            {
+                "decision_id": "dec-1",
+                "session_id": "sess-1",
+                "ts": 1700000012.0,
+                "scenario": "everyday_support",
+                "should_intervene": True,
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    (sess_dir / "episodes.jsonl").write_text(
+        json.dumps(
+            {
+                "decision_id": "dec-1",
+                "session_id": "sess-1",
+                "ts": 1700000013.0,
+                "trigger_reason": "struggle",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    shot_dir = sess_dir / "observer_screenshots"
+    shot_dir.mkdir(parents=True, exist_ok=True)
+    # Write a fake binary PNG file to verify metadata-only export (no raw binary data).
+    (shot_dir / "rec-obs-1_0.png").write_bytes(b"\x89PNG\r\n\x1a\nFAKE_PNG_BINARY_BYTES")
+
+    (root / "activity-history.jsonl").write_text(
+        json.dumps(
+            {
+                "ts": 1700000010,
+                "status": "progress",
+                "observation_id": "rec-obs-1",
+                "summary": "Writing pytest suite",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    # 2. Personalization data (beyond evolved-memory.md) + custom_prompts
+    pers_dir = root / "personalization"
+    pers_dir.mkdir(parents=True, exist_ok=True)
+    (pers_dir / "signals.jsonl").write_text(
+        json.dumps({"signal_id": "sig-1", "kind": "thumbs_up", "ts": 1700000015.0}) + "\n",
+        encoding="utf-8",
+    )
+    (pers_dir / "revised_labels.jsonl").write_text(
+        json.dumps({"moment_id": "mom-1", "label": "helpful"}) + "\n",
+        encoding="utf-8",
+    )
+    (pers_dir / "retrospective_trace.jsonl").write_text(
+        json.dumps({"step": 1, "note": "retrospective ok"}) + "\n",
+        encoding="utf-8",
+    )
+    (pers_dir / "signals_checkpoint.json").write_text(
+        json.dumps({"signal_count": 1, "observation_count": 1}),
+        encoding="utf-8",
+    )
+    draft_dir = pers_dir / "memory_drafts" / "draft-1"
+    draft_dir.mkdir(parents=True, exist_ok=True)
+    (draft_dir / "memory_draft.json").write_text(
+        json.dumps({"draft_id": "draft-1", "summary": "Prefers pytest"}),
+        encoding="utf-8",
+    )
+    (draft_dir / "memory_draft.md").write_text(
+        "## How to support\n- Prefer pytest examples\n",
+        encoding="utf-8",
+    )
+    run_dir = pers_dir / "runs" / "run-1"
+    run_dir.mkdir(parents=True, exist_ok=True)
+    (run_dir / "labeled_moments.jsonl").write_text(
+        json.dumps({"moment_id": "mom-1", "score": 0.9}) + "\n",
+        encoding="utf-8",
+    )
+    (run_dir / "memory_state.json").write_text(
+        json.dumps({"bullets": [{"id": "b1", "content": "Likes terse answers"}]}),
+        encoding="utf-8",
+    )
+    (pers_dir / "custom-notes.json").write_text(
+        json.dumps({"theme": "minimal", "api_key": "sk-proj-pers-secret-999999"}),
+        encoding="utf-8",
+    )
+    prompts_dir = root / "custom_prompts"
+    prompts_dir.mkdir(parents=True, exist_ok=True)
+    (prompts_dir / "observer.txt").write_text(
+        "Custom observer prompt instructions.", encoding="utf-8"
+    )
+
+    # 3. Sensing data (app-exclusions.json + gum/streamer actions.db)
+    (root / "app-exclusions.json").write_text(
+        json.dumps(
+            {
+                "excluded_apps": ["1Password", "Signal"],
+                "excluded_bundle_ids": ["com.agilebits.onepassword7"],
+                "excluded_window_titles": ["Private Browsing"],
+            }
+        ),
+        encoding="utf-8",
+    )
+    actions_db = sess_dir / "actions.db"
+    conn = sqlite3.connect(actions_db)
+    try:
+        conn.execute(
+            """CREATE TABLE observations (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                observer_name TEXT NOT NULL,
+                content TEXT NOT NULL,
+                content_type TEXT NOT NULL,
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL,
+                updated_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL
+            )"""
+        )
+        conn.execute(
+            """INSERT INTO observations
+               (observer_name, content, content_type, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?)""",
+            (
+                "Screen",
+                "key_press('pytest')",
+                "input_text",
+                "2026-12-28T10:00:00Z",
+                "2026-12-28T10:00:00Z",
+            ),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    # 4. Screen history data (StreamEmbed metadata + captures + vectors.f16 + sqlite)
+    sh_dir = root / "screen-history"
+    sh_dir.mkdir(parents=True, exist_ok=True)
+    (sh_dir / "index.json").write_text(
+        json.dumps({"encoder": "streamembed-2b", "dim": 2048}),
+        encoding="utf-8",
+    )
+    (sh_dir / "display-tags.json").write_text(
+        json.dumps({"monitor-1": "1"}),
+        encoding="utf-8",
+    )
+    (sh_dir / "worker-status.json").write_text(
+        json.dumps({"state": "ready", "updated_at": 1700000100.0, "stats": {"frames": 1}}),
+        encoding="utf-8",
+    )
+    (sh_dir / "standalone-index.txt").write_text("/opt/streamembed/index", encoding="utf-8")
+    (sh_dir / "streamembed.toml").write_text("retention_days = 14\n", encoding="utf-8")
+    (sh_dir / "frames.jsonl").write_text(
+        json.dumps({"ts": 1700000050.0, "path": "captures/1700000050_1.jpg"}) + "\n",
+        encoding="utf-8",
+    )
+    (sh_dir / "seen.jsonl").write_text(json.dumps([0, 1700000055.0]) + "\n", encoding="utf-8")
+    (sh_dir / "handled.jsonl").write_text(json.dumps("img_001.png") + "\n", encoding="utf-8")
+    (sh_dir / "captures").mkdir(parents=True, exist_ok=True)
+    (sh_dir / "captures" / "1700000050_1.jpg").write_bytes(b"\xff\xd8\xffRAW_JPEG_BLOB")
+    (sh_dir / "vectors.f16").write_bytes(b"\x00\x01" * 2048)
+
+    sh_sqlite = sh_dir / "summaries.db"
+    conn = sqlite3.connect(sh_sqlite)
+    try:
+        conn.execute(
+            "CREATE TABLE frame_summaries (id INTEGER PRIMARY KEY, summary TEXT, raw_blob BLOB)"
+        )
+        conn.execute(
+            "INSERT INTO frame_summaries (id, summary, raw_blob) VALUES (?, ?, ?)",
+            (1, "Editing VS Code", b"\xde\xad\xbe\xef" * 10),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    # 5. Runtime data (token-usage, workspace-permissions, command-approvals, skills)
+    (root / "token-usage.json").write_text(
+        json.dumps(
+            {
+                "trackingSince": "2026-12-01T00:00:00Z",
+                "requests": [
+                    {
+                        "sessionId": "sess-1",
+                        "requestId": "req-1",
+                        "at": "2026-12-28T10:00:00Z",
+                        "model": "claude-sonnet-4-5",
+                        "inputTokens": 400,
+                        "outputTokens": 120,
+                        "totalTokens": 520,
+                        "successful": True,
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    (root / "workspace-permissions").mkdir(parents=True, exist_ok=True)
+    (root / "workspace-permissions" / "local.json").write_text(
+        json.dumps([{"id": "wp-1", "directory": "/tmp/project", "kind": "workspace"}]),
+        encoding="utf-8",
+    )
+    (root / "command-approvals").mkdir(parents=True, exist_ok=True)
+    (root / "command-approvals" / "local.json").write_text(
+        json.dumps([{"id": "ca-1", "directory": "/tmp/project", "prefix": ["git", "status"]}]),
+        encoding="utf-8",
+    )
+    (root / "skills" / "my-skill").mkdir(parents=True, exist_ok=True)
+    (root / "skills" / "my-skill" / "SKILL.md").write_text(
+        "# My Skill\nHelpful custom skill.\n", encoding="utf-8"
+    )
+    # Transient / excluded files that must NOT be exported.
+    (root / "logs").mkdir(parents=True, exist_ok=True)
+    (root / "logs" / "app.log").write_text("transient log line\n", encoding="utf-8")
+    (root / "workspace").mkdir(parents=True, exist_ok=True)
+    (root / "workspace" / "user_project.txt").write_text("do not export workspace", encoding="utf-8")
+    (root / "pi-connection.json").write_text(
+        json.dumps({"apiKey": "sk-proj-pi-connection-secret-123456"}),
+        encoding="utf-8",
+    )
+
+
+def test_v2_envelope_schema_manifest_and_checksums(tmp_path: Path) -> None:
+    user_dir = tmp_path / "user_data"
+    db_path = tmp_path / "memory" / "memory.db"
+    _seed_full_v2_workspace(user_dir, db_path)
+
+    bundle = export_user_data(user_data_dir=user_dir, memory_db_path=db_path)
+
+    assert bundle["schema_version"] == 2
+    assert bundle["format"] == EXPORT_FORMAT
+    assert bundle["app"] == APP_ID
+    assert bundle["exported_at"].endswith("Z")
+
+    # Formal JSON Schema validation and checksum verification must pass cleanly.
+    assert validate_import_bundle(bundle) == []
+    assert verify_manifest_checksums(bundle) == []
+
+    manifest = bundle["manifest"]
+    assert manifest["schema_version"] == 2
+    assert manifest["format"] == EXPORT_FORMAT
+    assert set(manifest["sections"]) == set(V2_DATA_SECTIONS)
+    assert manifest["checksums"]["algorithm"] == "sha256"
+    assert len(manifest["checksums"]["bundle"]) == 64
+    for section in V2_DATA_SECTIONS:
+        assert len(manifest["checksums"]["sections"][section]) == 64
+
+    # Manifest counts reflect all seeded entities.
+    counts = manifest["counts"]
+    assert counts["session_records"]["sessions"] == 1
+    assert counts["session_records"]["observations"] == 1
+    assert counts["session_records"]["feedback"] == 2
+    assert counts["session_records"]["tutor_calls"] == 1
+    assert counts["session_records"]["decisions"] == 1
+    assert counts["session_records"]["episodes"] == 1
+    assert counts["session_records"]["observer_screenshots"] == 1
+    assert counts["session_records"]["activity_history"] == 1
+    assert counts["personalization"]["signals"] == 1
+    assert counts["personalization"]["revised_labels"] == 1
+    assert counts["personalization"]["memory_drafts"] == 1
+    assert counts["personalization"]["runs"] == 1
+    assert counts["personalization"]["custom_prompts"] == 1
+    assert counts["sensing"]["excluded_apps"] == 2
+    assert counts["sensing"]["actions_databases"] == 1
+    assert counts["sensing"]["actions_observations"] == 1
+    assert counts["screen_history"]["frames"] == 1
+    assert counts["screen_history"]["captures_count"] == 1
+    assert counts["screen_history"]["sqlite_tables"] == 1
+    assert counts["runtime_data"]["token_usage_requests"] == 1
+    assert counts["runtime_data"]["workspace_permission_files"] == 1
+    assert counts["runtime_data"]["command_approval_files"] == 1
+    assert counts["runtime_data"]["additional_files"] == 1
+
+    # Raw binary blobs and secret files must NEVER appear in the serialized export.
+    serialized = json.dumps(bundle)
+    assert "FAKE_PNG_BINARY_BYTES" not in serialized
+    assert "RAW_JPEG_BLOB" not in serialized
+    assert "sk-proj-pers-secret-999999" not in serialized
+    assert "sk-proj-pi-connection-secret-123456" not in serialized
+    assert "transient log line" not in serialized
+    assert "do not export workspace" not in serialized
+
+    # Structured metadata is present for screenshots, vectors, and SQLite BLOBs.
+    shot_ref = bundle["session_records"]["sessions"][0]["observer_screenshots"][0]
+    assert shot_ref["filename"] == "rec-obs-1_0.png"
+    assert shot_ref["observation_id"] == "rec-obs-1"
+    assert shot_ref["size_bytes"] > 0
+    assert len(shot_ref["sha256"]) == 64
+
+    assert bundle["screen_history"]["vectors_metadata"]["exists"] is True
+    assert bundle["screen_history"]["vectors_metadata"]["size_bytes"] == 4096
+    sqlite_row = bundle["screen_history"]["sqlite_tables"]["summaries.db"]["frame_summaries"][0]
+    assert sqlite_row["summary"] == "Editing VS Code"
+    assert sqlite_row["raw_blob"] == {"__binary_omitted__": True, "size_bytes": 40}
+
+    # Token usage counts are NOT redacted.
+    req = bundle["runtime_data"]["token_usage"]["requests"][0]
+    assert req["totalTokens"] == 520
+    assert req["inputTokens"] == 400
+
+
+def test_v2_checksum_tampering_rejected_without_mutating_state(tmp_path: Path) -> None:
+    src_dir = tmp_path / "src"
+    src_db = tmp_path / "src.db"
+    _seed_full_v2_workspace(src_dir, src_db)
+    bundle = export_user_data(user_data_dir=src_dir, memory_db_path=src_db)
+
+    # Tamper with a section after export without updating manifest checksums.
+    bundle["settings"]["profile"]["userName"] = "Tampered"
+    errors = validate_import_bundle(bundle)
+    assert any("Checksum mismatch for section 'settings'" in e for e in errors)
+
+    dst_dir = tmp_path / "dst"
+    dst_db = tmp_path / "dst.db"
+    with pytest.raises(BundleValidationError):
+        import_user_data(bundle, user_data_dir=dst_dir, memory_db_path=dst_db)
+    assert not dst_dir.exists()
+    assert not dst_db.exists()
+
+
+def test_v2_full_round_trip_all_stores_merge_overwrite_and_dry_run(tmp_path: Path) -> None:
+    import sqlite3
+
+    src_dir = tmp_path / "src"
+    src_db = tmp_path / "src" / "memory" / "memory.db"
+    _seed_full_v2_workspace(src_dir, src_db)
+    bundle = export_user_data(user_data_dir=src_dir, memory_db_path=src_db)
+
+    dst_dir = tmp_path / "dst"
+    dst_db = tmp_path / "dst" / "memory" / "memory.db"
+
+    # Dry-run must not create any files.
+    dry_res = import_user_data(
+        bundle,
+        user_data_dir=dst_dir,
+        memory_db_path=dst_db,
+        conflict_strategy="merge",
+        dry_run=True,
+    )
+    assert dry_res["valid"] is True
+    assert dry_res["dry_run"] is True
+    assert dry_res["format"] == EXPORT_FORMAT
+    assert dry_res["summary"]["session_records"]["sessions"] == 1
+    assert dry_res["summary"]["sensing"]["exclusions_applied"] is True
+    assert dry_res["summary"]["sensing"]["actions_observations"]["added"] == 1
+    assert dry_res["summary"]["screen_history"]["frames"]["added"] == 1
+    assert not dst_dir.exists()
+
+    # Real merge import writes all stores cleanly.
+    res = import_user_data(
+        bundle,
+        user_data_dir=dst_dir,
+        memory_db_path=dst_db,
+        conflict_strategy="merge",
+    )
+    assert res["valid"] is True
+    assert res["summary"]["session_records"]["observations"]["added"] == 1
+    assert res["summary"]["session_records"]["feedback"]["added"] == 2
+    assert res["summary"]["personalization"]["signals"]["added"] == 1
+    assert res["summary"]["personalization"]["custom_prompts_applied"] == 1
+    assert res["summary"]["personalization"]["memory_drafts_applied"] == 1
+    assert res["summary"]["personalization"]["runs_applied"] == 1
+    assert res["summary"]["sensing"]["exclusions_applied"] is True
+    assert res["summary"]["sensing"]["actions_observations"]["added"] == 1
+    assert res["summary"]["screen_history"]["frames"]["added"] == 1
+    assert res["summary"]["runtime_data"]["token_usage_requests"]["added"] == 1
+    assert res["summary"]["runtime_data"]["workspace_permissions_applied"] == 1
+    assert res["summary"]["runtime_data"]["command_approvals_applied"] == 1
+    assert res["summary"]["runtime_data"]["additional_files_applied"] == 1
+
+    # Verify files on disk.
+    assert (dst_dir / "custom_prompts" / "observer.txt").read_text(encoding="utf-8") == (
+        "Custom observer prompt instructions."
+    )
+    assert json.loads((dst_dir / "app-exclusions.json").read_text(encoding="utf-8"))[
+        "excluded_apps"
+    ] == ["1Password", "Signal"]
+    assert (dst_dir / "skills" / "my-skill" / "SKILL.md").is_file()
+    assert (dst_dir / "screen-history" / "index.json").is_file()
+    assert (dst_dir / "screen-history" / "frames.jsonl").is_file()
+
+    # Verify sensing actions.db restored.
+    conn = sqlite3.connect(
+        dst_dir / "coco-records" / "session_20261228_100000" / "actions.db"
+    )
+    try:
+        rows = conn.execute("SELECT observer_name, content FROM observations").fetchall()
+        assert rows == [("Screen", "key_press('pytest')")]
+    finally:
+        conn.close()
+
+    # Re-importing in merge mode deduplicates everything (0 added).
+    second_merge = import_user_data(
+        bundle,
+        user_data_dir=dst_dir,
+        memory_db_path=dst_db,
+        conflict_strategy="merge",
+    )
+    assert second_merge["summary"]["session_records"]["observations"]["added"] == 0
+    assert second_merge["summary"]["session_records"]["observations"]["skipped"] == 1
+    assert second_merge["summary"]["sensing"]["actions_observations"]["added"] == 0
+    assert second_merge["summary"]["sensing"]["actions_observations"]["skipped"] == 1
+    assert second_merge["summary"]["screen_history"]["frames"]["added"] == 0
+    assert second_merge["summary"]["screen_history"]["frames"]["skipped"] == 1
+
+    # Overwrite mode replaces cleanly.
+    overwrite_res = import_user_data(
+        bundle,
+        user_data_dir=dst_dir,
+        memory_db_path=dst_db,
+        conflict_strategy="overwrite",
+    )
+    assert overwrite_res["summary"]["session_records"]["observations"]["added"] == 1
+    assert overwrite_res["summary"]["sensing"]["actions_observations"]["added"] == 1
+
+
+def test_v1_bundle_backwards_compatibility_merge_overwrite_and_dry_run(
+    tmp_path: Path,
+) -> None:
+    v1_bundle = {
+        "schema_version": 1,
+        "app": "coco",
+        "exported_at": "2026-12-20T12:00:00Z",
+        "redacted_secrets": True,
+        "redacted_secrets_count": 1,
+        "settings": {
+            "profile": {"userName": "Grace", "onboardingComplete": True},
+            "intervals": {"observer_interval_seconds": 30},
+        },
+        "conversations": [
+            {
+                "sessionId": "v1-sess",
+                "title": "Legacy chat",
+                "updatedAt": 1700000000,
+                "messages": [{"id": "m1", "role": "user", "text": "Hello v1"}],
+            }
+        ],
+        "memory": {
+            "user_memory": "Legacy user note.",
+            "evolved_memory": "- Legacy evolved note.",
+            "knowledge": {
+                "observations": [
+                    {
+                        "id": "v1-obs",
+                        "content": "Legacy observation",
+                        "created_at": 1700000001.0,
+                    }
+                ],
+                "propositions": [],
+                "proposition_updates": [],
+            },
+        },
+    }
+
+    assert validate_import_bundle(v1_bundle) == []
+    dst_dir = tmp_path / "v1_dst"
+    dst_db = tmp_path / "v1_dst.db"
+
+    dry = import_user_data(
+        v1_bundle,
+        user_data_dir=dst_dir,
+        memory_db_path=dst_db,
+        conflict_strategy="merge",
+        dry_run=True,
+    )
+    assert dry["schema_version"] == 1
+    assert dry["valid"] is True
+    assert not dst_dir.exists()
+
+    merged = import_user_data(
+        v1_bundle,
+        user_data_dir=dst_dir,
+        memory_db_path=dst_db,
+        conflict_strategy="merge",
+    )
+    assert merged["schema_version"] == 1
+    assert merged["summary"]["conversations"]["added"] == 1
+    assert json.loads((dst_dir / "coco-profile.json").read_text())["userName"] == "Grace"
+
+    overwritten = import_user_data(
+        v1_bundle,
+        user_data_dir=dst_dir,
+        memory_db_path=dst_db,
+        conflict_strategy="overwrite",
+    )
+    assert overwritten["summary"]["conversations"]["overwritten"] == 1
+
+
+def test_v2_path_traversal_rejected_without_mutating_state(tmp_path: Path) -> None:
+    src_dir = tmp_path / "src"
+    src_db = tmp_path / "src.db"
+    _seed_workspace(src_dir, src_db)
+    bundle = export_user_data(user_data_dir=src_dir, memory_db_path=src_db)
+    bundle["runtime_data"]["additional_files"].append(
+        {
+            "path": "../escape.txt",
+            "content_type": "text",
+            "content": "pwned",
+        }
+    )
+    refresh_bundle_manifest(bundle)
+
+    dst_dir = tmp_path / "dst"
+    with pytest.raises(BundleValidationError) as exc_info:
+        import_user_data(bundle, user_data_dir=dst_dir, memory_db_path=tmp_path / "dst.db")
+    assert any("unsafe path" in err.lower() for err in exc_info.value.errors)
+    assert not (tmp_path / "escape.txt").exists()
+
+
+def test_fastapi_export_schema_endpoint(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(tutor_server, "tutor", None)
+    with TestClient(tutor_server.app) as client:
+        resp = client.get("/data/export/schema")
+        assert resp.status_code == 200
+        schema = resp.json()
+        assert schema == get_export_schema()
+        assert schema["properties"]["schema_version"]["const"] == 2
+        assert schema["properties"]["format"]["const"] == EXPORT_FORMAT
+
 

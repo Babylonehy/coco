@@ -162,4 +162,44 @@ describe('DataManagementSettings', () => {
       screen.queryByRole('button', { name: 'Import data' }),
     ).not.toBeInTheDocument();
   });
+
+  test('displays schema v2 export summary counts when exporting a v2 bundle', async () => {
+    const invoke = jest.fn(async (channel: string) => {
+      if (channel === 'export-user-data') {
+        return {
+          success: true,
+          filePath: '/Users/ada/Downloads/coco-backup-v2.json',
+          summary: {
+            schema_version: 2,
+            format: 'coco.backend-export.v2',
+            exported_at: '2026-12-28T12:00:00Z',
+            redacted_secrets: true,
+            redacted_secrets_count: 3,
+            settings_sections: ['profile', 'timing_intervals'],
+            conversation_count: 2,
+            observation_count: 4,
+            proposition_count: 1,
+            proposition_update_count: 1,
+            has_user_memory: true,
+            has_evolved_memory: true,
+            session_count: 3,
+            feedback_count: 6,
+            personalization_signals_count: 5,
+            screen_history_frames_count: 10,
+          },
+        };
+      }
+      return {};
+    });
+    (window as any).electron = { ipcRenderer: { invoke } };
+
+    render(<DataManagementSettings />);
+    fireEvent.click(screen.getByRole('button', { name: 'Export data…' }));
+
+    const status = await screen.findByRole('status');
+    expect(status).toHaveTextContent('Schema v2');
+    expect(status).toHaveTextContent(
+      '3 session(s), 6 feedback, 5 signal(s), 10 screen frame(s)',
+    );
+  });
 });
