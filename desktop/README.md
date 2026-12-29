@@ -177,8 +177,15 @@ In addition to manual `workflow_dispatch`, releases can be triggered in two ways
   the full release runs end-to-end without hitting GitHub's `GITHUB_TOKEN`
   tag-push trigger restriction).
 
-macOS releases require the GitHub secrets `MAC_CERT`, `MAC_CERT_PWD`,
-`APPLE_API_KEY_P8` (base64 encoded), `APPLE_API_KEY_ID`, and `APPLE_API_ISSUER`.
+Signed and notarized macOS releases use the GitHub secrets `MAC_CERT`,
+`MAC_CERT_PWD`, `APPLE_API_KEY_P8` (base64 encoded), `APPLE_API_KEY_ID`, and
+`APPLE_API_ISSUER`. When all 5 secrets are configured, the workflow signs,
+notarizes, staples, and verifies (`codesign`/`spctl`/`stapler`) the app before
+building installers. When any or all of those secrets are absent, the workflow
+emits a warning and automatically falls back to building unsigned `.dmg` and
+`.zip` installers so macOS releases can still be packaged and downloaded. On
+macOS, Gatekeeper may warn on first launch of an unsigned build — open it via
+right-click → **Open** (or clear quarantine with `xattr -cr /Applications/coco.app`).
 macOS Apple Silicon builds target `macos-15` and automatically fall back to
 `macos-14` if `macos-15` fails to acquire a hosted runner before the job starts.
 Signing and notarization checkpoints allow failed jobs to resume within the same
@@ -193,9 +200,12 @@ for updates. Running the workflow publishes a public release; local
 
 ### Signed macOS releases
 
-macOS packaging requires a valid `Developer ID Application` identity and fails
-instead of producing an unsigned app. On a local build Mac, install the
-certificate and its private key in the login keychain, then verify it with:
+Local `npm run package` enforces signing (`forceCodeSigning: true` in
+`package.json`) and requires a valid `Developer ID Application` identity
+(whereas GitHub Actions automatically falls back to unsigned `.dmg`/`.zip`
+installers when the signing/notarization secrets are absent). On a local build
+Mac, install the certificate and its private key in the login keychain, then
+verify it with:
 
 ```bash
 security find-identity -v -p codesigning
