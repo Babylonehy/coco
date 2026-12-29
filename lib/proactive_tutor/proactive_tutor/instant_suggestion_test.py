@@ -236,3 +236,114 @@ def test_endpoint_uses_assigned_suggestion_model_and_legacy_fallback(monkeypatch
         == 200
     )
     assert models == ["pi/test/fast", "original-model"]
+
+
+def test_parse_spatial_metadata_from_xml_and_explicit_copy_text():
+    raw = (
+        "<suggestion>"
+        "<kind>content</kind>"
+        "<title>Fix import typo</title>"
+        "<body>Change `improt` to `import` on line 3.</body>"
+        "<copy_text>import os</copy_text>"
+        '<target_rect>{"x": 120, "y": 240, "width": 300, "height": 42, "coordinate_space": "logical"}</target_rect>'
+        '<anchor>{"x": 0.25, "y": 0.4, "normalized": true}</anchor>'
+        '<display_bounds>{"x": 0, "y": 0, "width": 1920, "height": 1080, "scale_factor": 2.0}</display_bounds>'
+        "</suggestion>"
+    )
+    result = instant_suggestion._parse_instant_suggestion(raw)
+    assert result["copyText"] == "import os"
+    assert result["target_rect"] == {
+        "x": 120.0,
+        "y": 240.0,
+        "width": 300.0,
+        "height": 42.0,
+        "coordinate_space": "logical",
+    }
+    assert result["anchor"] == {"x": 0.25, "y": 0.4, "normalized": True}
+    assert result["display_bounds"] == {
+        "x": 0.0,
+        "y": 0.0,
+        "width": 1920.0,
+        "height": 1080.0,
+        "scale_factor": 2.0,
+    }
+
+
+def test_parse_spatial_metadata_from_json_ignores_malformed_fields():
+    raw = json.dumps(
+        {
+            "kind": "delegate",
+            "title": "Refactor helper",
+            "prompt": "Refactor the helper function.",
+            "targetRect": {"x": 10, "y": 20, "width": -5, "height": 30},
+            "anchor": {"x": 400, "y": 300, "coordinateSpace": "physical"},
+            "displayBounds": "not-an-object",
+        }
+    )
+    result = instant_suggestion._parse_instant_suggestion(raw)
+    assert "target_rect" not in result
+    assert result["anchor"] == {
+        "x": 400.0,
+        "y": 300.0,
+        "coordinate_space": "physical",
+    }
+    assert "display_bounds" not in result
+
+
+def test_endpoint_preserves_backward_compatibility_and_spatial_fallback(monkeypatch):
+    from fastapi.testclient import TestClient
+    from proactive_tutor import tutor_server
+
+    def generate(*args):
+        return {
+            "kind": "content",
+            "title": "Quick tip",
+            "body": "Use Ctrl+K to open quick actions.",
+            "copyText": "Ctrl+K",
+            "dimensions": ["execution"],
+        }, {}
+
+    monkeypatch.setattr(
+        instant_suggestion, "generate_instant_suggestion_with_metrics", generate
+    )
+    monkeypatch.setattr(tutor_server, "tutor", None)
+    monkeypatch.setattr(tutor_server, "configured_model_name", "test-model")
+    monkeypatch.setattr(
+        tutor_server.TutorSystem, "_load_memory", staticmethod(lambda: "")
+    )
+    client = TestClient(tutor_server.app)
+
+    # Legacy payload without spatial metadata still works and returns None spatial fields.
+    legacy = client.post("/suggestion/instant", json={"observation": "Editing"})
+    assert legacy.status_code == 200
+    legacy_body = legacy.json()
+    assert legacy_body["target_rect"] is None
+    assert legacy_body["anchor"] is None
+    assert legacy_body["display_bounds"] is None
+
+    # Request with spatial metadata passes it through when LLM output omits it.
+    spatial = client.post(
+        "/suggestion/instant",
+        json={
+            "observation": "Editing",
+            "target_rect": {
+                "x": 0.2,
+                "y": 0.3,
+                "width": 0.25,
+                "height": 0.1,
+                "normalized": True,
+            },
+            "display_bounds": {
+                "x": 0,
+                "y": 0,
+                "width": 1440,
+                "height": 900,
+                "scale_factor": 2,
+            },
+        },
+    )
+    assert spatial.status_code == 200
+    spatial_body = spatial.json()
+    assert spatial_body["target_rect"]["normalized"] is True
+    assert spatial_body["target_rect"]["width"] == 0.25
+    assert spatial_body["display_bounds"]["scale_factor"] == 2.0

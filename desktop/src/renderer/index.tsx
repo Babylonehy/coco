@@ -10,6 +10,7 @@ import ImagePreviewView from './components/ImagePreviewView';
 import OnboardingView from './components/OnboardingView';
 import SessionSetupView from './components/SessionSetupView';
 import SessionChatView from './components/SessionChatView';
+import SuggestionOverlayView from './components/SuggestionOverlayView';
 import WakeWordCaptureView from './components/WakeWordCaptureView';
 
 const container = document.getElementById('root') as HTMLElement;
@@ -27,6 +28,8 @@ if (view === 'avatar-bubble') {
   rendered = <OnboardingView />;
 } else if (view === 'notification') {
   rendered = <NotificationView />;
+} else if (view === 'suggestion-overlay') {
+  rendered = <SuggestionOverlayView />;
 } else if (view === 'session-setup') {
   rendered = <SessionSetupView />;
 } else if (view === 'session') {

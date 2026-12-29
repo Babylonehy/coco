@@ -12,6 +12,7 @@ Two kinds of suggestion are produced (decided by the LLM):
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
@@ -88,6 +89,94 @@ def _build_user_prompt(
     return "\n\n".join(parts)
 
 
+_VALID_COORDINATE_SPACES = {"logical", "physical", "normalized"}
+
+
+def _finite_number(value: object) -> float | None:
+    if isinstance(value, bool):
+        return None
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        return None
+    if num != num or num in (float("inf"), float("-inf")):
+        return None
+    return num
+
+
+def _coerce_mapping(raw: object) -> dict | None:
+    if isinstance(raw, dict):
+        return raw
+    if isinstance(raw, str):
+        text = raw.strip()
+        if not text:
+            return None
+        try:
+            parsed = json.loads(text)
+            if isinstance(parsed, dict):
+                return parsed
+        except ValueError:
+            return None
+    return None
+
+
+def _normalize_target_rect(raw: object) -> dict | None:
+    obj = _coerce_mapping(raw)
+    if not obj:
+        return None
+    x = _finite_number(obj.get("x"))
+    y = _finite_number(obj.get("y"))
+    width = _finite_number(obj.get("width", obj.get("w")))
+    height = _finite_number(obj.get("height", obj.get("h")))
+    if x is None or y is None or width is None or height is None:
+        return None
+    if width <= 0 or height <= 0:
+        return None
+    rect: dict = {"x": x, "y": y, "width": width, "height": height}
+    if isinstance(obj.get("normalized"), bool):
+        rect["normalized"] = obj["normalized"]
+    space = obj.get("coordinate_space") or obj.get("coordinateSpace")
+    if isinstance(space, str) and space.strip().lower() in _VALID_COORDINATE_SPACES:
+        rect["coordinate_space"] = space.strip().lower()
+    return rect
+
+
+def _normalize_anchor(raw: object) -> dict | None:
+    obj = _coerce_mapping(raw)
+    if not obj:
+        return None
+    x = _finite_number(obj.get("x"))
+    y = _finite_number(obj.get("y"))
+    if x is None or y is None:
+        return None
+    anchor: dict = {"x": x, "y": y}
+    if isinstance(obj.get("normalized"), bool):
+        anchor["normalized"] = obj["normalized"]
+    space = obj.get("coordinate_space") or obj.get("coordinateSpace")
+    if isinstance(space, str) and space.strip().lower() in _VALID_COORDINATE_SPACES:
+        anchor["coordinate_space"] = space.strip().lower()
+    return anchor
+
+
+def _normalize_display_bounds(raw: object) -> dict | None:
+    obj = _coerce_mapping(raw)
+    if not obj:
+        return None
+    x = _finite_number(obj.get("x"))
+    y = _finite_number(obj.get("y"))
+    width = _finite_number(obj.get("width", obj.get("w")))
+    height = _finite_number(obj.get("height", obj.get("h")))
+    if x is None or y is None or width is None or height is None:
+        return None
+    if width <= 0 or height <= 0:
+        return None
+    bounds: dict = {"x": x, "y": y, "width": width, "height": height}
+    scale = _finite_number(obj.get("scale_factor", obj.get("scaleFactor")))
+    if scale is not None and scale > 0:
+        bounds["scale_factor"] = scale
+    return bounds
+
+
 def _parse_instant_suggestion(raw: str) -> dict:
     """Parse the LLM output into a normalized suggestion dict.
 
@@ -104,6 +193,14 @@ def _parse_instant_suggestion(raw: str) -> dict:
     target_tool = _xml_tag("targetTool", raw)
     prompt = _xml_tag("prompt", raw)
     dimensions = _xml_tag("dimensions", raw)
+    explicit_copy_text = _xml_tag("copy_text", raw) or _xml_tag("copyText", raw)
+    raw_target_rect: object = _xml_tag("target_rect", raw) or _xml_tag(
+        "targetRect", raw
+    )
+    raw_anchor: object = _xml_tag("anchor", raw)
+    raw_display_bounds: object = _xml_tag("display_bounds", raw) or _xml_tag(
+        "displayBounds", raw
+    )
 
     # Fallback: model returned a JSON object instead of XML tags.
     if kind is None and body is None and prompt is None:
@@ -118,6 +215,18 @@ def _parse_instant_suggestion(raw: str) -> dict:
             target_tool = obj.get("targetTool") or obj.get("target_tool") or target_tool
             prompt = obj.get("prompt") or prompt
             dimensions = obj.get("dimensions")
+            explicit_copy_text = (
+                obj.get("copy_text") or obj.get("copyText") or explicit_copy_text
+            )
+            raw_target_rect = (
+                obj.get("target_rect") or obj.get("targetRect") or raw_target_rect
+            )
+            raw_anchor = obj.get("anchor") or raw_anchor
+            raw_display_bounds = (
+                obj.get("display_bounds")
+                or obj.get("displayBounds")
+                or raw_display_bounds
+            )
 
     # Accept the XML comma-separated field and JSON arrays. Ignore unknown
     # labels without discarding an otherwise useful suggestion.
@@ -138,19 +247,24 @@ def _parse_instant_suggestion(raw: str) -> dict:
     body = _strip_xml_artifacts(body) if body else None
     prompt = _strip_xml_artifacts(prompt) if prompt else None
     target_tool = _strip_xml_artifacts(target_tool).lower() if target_tool else None
+    explicit_copy_text = (
+        _strip_xml_artifacts(explicit_copy_text)
+        if isinstance(explicit_copy_text, str) and explicit_copy_text.strip()
+        else None
+    )
 
     if kind == "delegate":
         if not prompt:
             raise ValueError("delegate suggestion missing <prompt>")
         if not target_tool:
             target_tool = "chatgpt"
-        copy_text = prompt
+        copy_text = explicit_copy_text or prompt
     else:  # content
         if not body:
             raise ValueError("content suggestion missing <body>")
-        copy_text = body
+        copy_text = explicit_copy_text or body
 
-    return {
+    result: dict = {
         "kind": kind,
         "title": title,
         "body": body,
@@ -159,6 +273,18 @@ def _parse_instant_suggestion(raw: str) -> dict:
         "copyText": copy_text,
         "dimensions": support_dimensions,
     }
+
+    target_rect = _normalize_target_rect(raw_target_rect)
+    anchor = _normalize_anchor(raw_anchor)
+    display_bounds = _normalize_display_bounds(raw_display_bounds)
+    if target_rect is not None:
+        result["target_rect"] = target_rect
+    if anchor is not None:
+        result["anchor"] = anchor
+    if display_bounds is not None:
+        result["display_bounds"] = display_bounds
+
+    return result
 
 
 def generate_instant_suggestion(

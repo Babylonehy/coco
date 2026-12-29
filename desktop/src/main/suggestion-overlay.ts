@@ -1,0 +1,291 @@
+import { BrowserWindow, clipboard, screen } from 'electron';
+import type { Display, IpcMain } from 'electron';
+import { randomUUID } from 'crypto';
+import log from 'electron-log';
+import { resolveHtmlPath } from './util';
+import configureFullscreenCompanionWindow, {
+  fullscreenCompanionOptions,
+} from './services/fullscreen-companion-window';
+import {
+  computeOverlayLayout,
+  DEFAULT_OVERLAY_CARD_HEIGHT,
+  DEFAULT_OVERLAY_CARD_WIDTH,
+} from './suggestion-overlay-layout';
+import type {
+  ComputedOverlayLayout,
+  DisplayInfo,
+  SuggestionOverlayPayload,
+} from '../shared/suggestion-overlay';
+
+export interface SuggestionOverlayDeps {
+  ipc: Pick<IpcMain, 'on' | 'handle' | 'removeAllListeners' | 'removeHandler'>;
+  preload: () => string;
+  writeClipboard?: (text: string) => void;
+  getAllDisplays?: () => DisplayInfo[];
+  getPrimaryDisplay?: () => DisplayInfo;
+  onDismissed?: (payload: SuggestionOverlayPayload | null) => void;
+}
+
+function toDisplayInfo(display: Display): DisplayInfo {
+  return {
+    id: display.id,
+    bounds: { ...display.bounds },
+    workArea: { ...display.workArea },
+    scaleFactor: display.scaleFactor || 1,
+  };
+}
+
+export default function createSuggestionOverlay(deps: SuggestionOverlayDeps) {
+  let overlayWindow: BrowserWindow | null = null;
+  let activePayload: SuggestionOverlayPayload | null = null;
+  let activeLayout: ComputedOverlayLayout | null = null;
+  let cardSize = {
+    width: DEFAULT_OVERLAY_CARD_WIDTH,
+    height: DEFAULT_OVERLAY_CARD_HEIGHT,
+  };
+  let isInteractive = false;
+
+  const readDisplays = () => {
+    const primary = deps.getPrimaryDisplay
+      ? deps.getPrimaryDisplay()
+      : toDisplayInfo(screen.getPrimaryDisplay());
+    const all = deps.getAllDisplays
+      ? deps.getAllDisplays()
+      : screen.getAllDisplays().map(toDisplayInfo);
+    return { primary, all: all.length > 0 ? all : [primary] };
+  };
+
+  const setClickThrough = (win: BrowserWindow | null, interactive: boolean) => {
+    if (!win || win.isDestroyed()) return;
+    isInteractive = interactive;
+    win.setIgnoreMouseEvents(!interactive, { forward: true });
+  };
+
+  const syncWindowBounds = (
+    win: BrowserWindow,
+    layout: ComputedOverlayLayout,
+  ) => {
+    const { x, y, width, height } = layout.windowBounds;
+    win.setBounds({ x, y, width, height }, false);
+  };
+
+  const ensureOverlayWindow = (
+    layout: ComputedOverlayLayout,
+  ): BrowserWindow => {
+    if (overlayWindow && !overlayWindow.isDestroyed()) {
+      syncWindowBounds(overlayWindow, layout);
+      return overlayWindow;
+    }
+
+    const { x, y, width, height } = layout.windowBounds;
+    const win = new BrowserWindow({
+      ...fullscreenCompanionOptions(),
+      show: false,
+      x,
+      y,
+      width,
+      height,
+      transparent: true,
+      frame: false,
+      alwaysOnTop: true,
+      hasShadow: false,
+      resizable: false,
+      movable: false,
+      minimizable: false,
+      maximizable: false,
+      fullscreenable: false,
+      focusable: false,
+      acceptFirstMouse: true,
+      skipTaskbar: true,
+      webPreferences: {
+        preload: deps.preload(),
+        backgroundThrottling: false,
+      },
+    });
+
+    if (process.platform === 'darwin') {
+      win.excludedFromShownWindowsMenu = true;
+    }
+
+    configureFullscreenCompanionWindow(win);
+    setClickThrough(win, false);
+
+    const url = `${resolveHtmlPath('index.html')}?view=suggestion-overlay`;
+    win.loadURL(url);
+
+    win.webContents.on('did-finish-load', () => {
+      if (
+        win !== overlayWindow ||
+        win.isDestroyed() ||
+        !activePayload ||
+        !activeLayout
+      ) {
+        return;
+      }
+      win.webContents.send('suggestion-overlay-show', {
+        payload: activePayload,
+        layout: activeLayout,
+      });
+    });
+
+    win.on('ready-to-show', () => {
+      if (win !== overlayWindow || win.isDestroyed() || !activePayload) return;
+      win.showInactive();
+    });
+
+    win.on('closed', () => {
+      if (win !== overlayWindow) return;
+      overlayWindow = null;
+      activePayload = null;
+      activeLayout = null;
+      isInteractive = false;
+    });
+
+    overlayWindow = win;
+    return win;
+  };
+
+  const showOverlay = (
+    rawPayload: Omit<SuggestionOverlayPayload, 'id'> & { id?: string },
+  ): ComputedOverlayLayout => {
+    const payload: SuggestionOverlayPayload = {
+      ...rawPayload,
+      id: rawPayload.id || randomUUID(),
+    };
+    cardSize = {
+      width: DEFAULT_OVERLAY_CARD_WIDTH,
+      height: DEFAULT_OVERLAY_CARD_HEIGHT,
+    };
+
+    const { all, primary } = readDisplays();
+    const layout = computeOverlayLayout(payload.target, all, primary, cardSize);
+
+    const reusing = Boolean(overlayWindow && !overlayWindow.isDestroyed());
+    activePayload = payload;
+    activeLayout = layout;
+
+    const win = ensureOverlayWindow(layout);
+    setClickThrough(win, false);
+
+    if (reusing) {
+      win.webContents.send('suggestion-overlay-show', { payload, layout });
+      win.showInactive();
+    }
+
+    log.info(
+      `[SuggestionOverlay] show id=${payload.id} display=${layout.displayId} placement=${layout.placement} fallback=${layout.isFallback}`,
+    );
+    return layout;
+  };
+
+  const dismissOverlay = () => {
+    const previous = activePayload;
+    activePayload = null;
+    activeLayout = null;
+    if (overlayWindow && !overlayWindow.isDestroyed()) {
+      setClickThrough(overlayWindow, false);
+      overlayWindow.hide();
+      overlayWindow.destroy();
+    }
+    overlayWindow = null;
+    isInteractive = false;
+    if (previous) {
+      deps.onDismissed?.(previous);
+    }
+  };
+
+  deps.ipc.removeAllListeners('suggestion-overlay-pointer');
+  deps.ipc.on(
+    'suggestion-overlay-pointer',
+    (event, { interactive }: { interactive?: boolean } = {}) => {
+      if (!overlayWindow || overlayWindow.isDestroyed()) return;
+      if (event?.sender && event.sender !== overlayWindow.webContents) return;
+      setClickThrough(overlayWindow, interactive === true);
+    },
+  );
+
+  deps.ipc.removeAllListeners('suggestion-overlay-resize');
+  deps.ipc.on(
+    'suggestion-overlay-resize',
+    (event, size: { width?: unknown; height?: unknown } = {}) => {
+      if (!overlayWindow || overlayWindow.isDestroyed() || !activePayload)
+        return;
+      if (event?.sender && event.sender !== overlayWindow.webContents) return;
+      const width = Number(size.width);
+      const height = Number(size.height);
+      if (
+        !(
+          Number.isFinite(width) &&
+          width > 0 &&
+          Number.isFinite(height) &&
+          height > 0
+        )
+      ) {
+        return;
+      }
+      const nextWidth = Math.ceil(width);
+      const nextHeight = Math.ceil(height);
+      if (
+        Math.abs(nextWidth - cardSize.width) < 2 &&
+        Math.abs(nextHeight - cardSize.height) < 2
+      ) {
+        return;
+      }
+      cardSize = { width: nextWidth, height: nextHeight };
+      const { all, primary } = readDisplays();
+      const layout = computeOverlayLayout(
+        activePayload.target,
+        all,
+        primary,
+        cardSize,
+      );
+      activeLayout = layout;
+      syncWindowBounds(overlayWindow, layout);
+      overlayWindow.webContents.send('suggestion-overlay-layout', { layout });
+    },
+  );
+
+  deps.ipc.removeAllListeners('suggestion-overlay-painted');
+  deps.ipc.on('suggestion-overlay-painted', (event) => {
+    if (!overlayWindow || overlayWindow.isDestroyed() || !activePayload) return;
+    if (event?.sender && event.sender !== overlayWindow.webContents) return;
+    overlayWindow.showInactive();
+  });
+
+  deps.ipc.removeAllListeners('suggestion-overlay-dismiss');
+  deps.ipc.on('suggestion-overlay-dismiss', (event) => {
+    if (
+      overlayWindow &&
+      !overlayWindow.isDestroyed() &&
+      event?.sender &&
+      event.sender !== overlayWindow.webContents
+    ) {
+      return;
+    }
+    dismissOverlay();
+  });
+
+  deps.ipc.removeHandler('suggestion-overlay-copy');
+  deps.ipc.handle(
+    'suggestion-overlay-copy',
+    (_event, { text }: { text?: unknown } = {}) => {
+      const copyText = typeof text === 'string' ? text : '';
+      if (!copyText) return { ok: false };
+      if (deps.writeClipboard) {
+        deps.writeClipboard(copyText);
+      } else {
+        clipboard.writeText(copyText);
+      }
+      return { ok: true };
+    },
+  );
+
+  return {
+    showOverlay,
+    dismissOverlay,
+    isVisible: () =>
+      Boolean(overlayWindow && !overlayWindow.isDestroyed() && activePayload),
+    isInteractive: () => isInteractive,
+    getActiveLayout: () => activeLayout,
+  };
+}

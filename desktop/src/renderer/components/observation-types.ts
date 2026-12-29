@@ -1,3 +1,9 @@
+import type {
+  OverlayAnchor,
+  OverlayDisplayBounds,
+  OverlayRect,
+} from '../../shared/suggestion-overlay';
+
 /**
  * Shared types + phrase pools for the avatar status feed.
  *
@@ -162,6 +168,9 @@ export interface InstantSuggestion {
    * which chatbot/agent to hand the prompt to. Populated by the main process.
    */
   availableTools?: AiToolButton[];
+  target_rect?: OverlayRect | null;
+  anchor?: OverlayAnchor | null;
+  display_bounds?: OverlayDisplayBounds | null;
 }
 
 // ── AI tool catalog (chatbot vs agent) ───────────────────────────────────────

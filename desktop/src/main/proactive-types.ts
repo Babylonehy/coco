@@ -5,6 +5,12 @@ import type {
   SupportDimension,
 } from '../renderer/components/observation-types';
 
+import type {
+  OverlayAnchor,
+  OverlayDisplayBounds,
+  OverlayRect,
+} from '../shared/suggestion-overlay';
+
 export interface ChatSeed {
   phrase: string;
   label: string;
@@ -27,5 +33,8 @@ export interface InstantSuggestion {
   copyText: string;
   dimensions?: SupportDimension[];
   availableTools?: AiToolButton[];
+  target_rect?: OverlayRect | null;
+  anchor?: OverlayAnchor | null;
+  display_bounds?: OverlayDisplayBounds | null;
   llm_metrics?: LLMCallMetrics;
 }
