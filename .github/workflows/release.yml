@@ -313,7 +313,7 @@ jobs:
         env:
           RUST_TARGET: ${{ matrix.rust_target }}
         run: |
-          venv_python="$(uv run --no-sync python -c 'import sys; print(sys.executable)')"
+          venv_python="$(uv run --no-sync python -c 'import sys; print(sys.executable, end="")' | tr -d '\r')"
           wheel_dir="$RUNNER_TEMP/sensing-native-wheels"
           rm -rf "$wheel_dir"
           mkdir -p "$wheel_dir"
