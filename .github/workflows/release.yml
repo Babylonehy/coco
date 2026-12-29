@@ -139,6 +139,7 @@ jobs:
           node --test desktop/scripts/resolve-release-version.test.cjs
           node --test desktop/scripts/resolve-release-trigger.test.cjs
           node --test desktop/scripts/resolve-release-platforms.test.cjs
+          node --test desktop/scripts/resolve-macos-signing.test.cjs
           node --test desktop/scripts/check-auto-tag.test.mjs
           node --test desktop/scripts/build-python.test.mjs
           node desktop/scripts/set-release-version.mjs "$RELEASE_VERSION"
