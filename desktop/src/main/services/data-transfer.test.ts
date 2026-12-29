@@ -167,6 +167,75 @@ describe('main/services/data-transfer', () => {
     });
   });
 
+  test('summarizeExportBundle extracts v2 format, manifest counts, sections, and checksum', () => {
+    const v2Bundle = {
+      schema_version: 2,
+      format: 'coco.backend-export.v2',
+      app: 'coco',
+      exported_at: '2026-12-28T12:00:00Z',
+      redacted_secrets: true,
+      redacted_secrets_count: 4,
+      manifest: {
+        schema_version: 2,
+        format: 'coco.backend-export.v2',
+        exported_at: '2026-12-28T12:00:00Z',
+        sections: [
+          'conversations',
+          'memory',
+          'personalization',
+          'runtime_data',
+          'screen_history',
+          'sensing',
+          'session_records',
+          'settings',
+        ],
+        counts: {
+          session_records: { sessions: 2, feedback: 5 },
+          personalization: { signals: 7 },
+          screen_history: { frames: 12 },
+        },
+        checksums: {
+          algorithm: 'sha256',
+          sections: {},
+          bundle: 'a'.repeat(64),
+        },
+      },
+      settings: { profile: {}, timing_intervals: {} },
+      conversations: [{ sessionId: 's1', messages: [] }],
+      memory: {
+        user_memory: 'Notes',
+        evolved_memory: 'Evolved',
+        knowledge: {
+          observations: [{ id: 'o1' }],
+          propositions: [],
+          proposition_updates: [],
+        },
+      },
+    };
+
+    const summary = summarizeExportBundle(v2Bundle);
+    expect(summary).toEqual({
+      schema_version: 2,
+      format: 'coco.backend-export.v2',
+      exported_at: '2026-12-28T12:00:00Z',
+      redacted_secrets: true,
+      redacted_secrets_count: 4,
+      settings_sections: ['profile', 'timing_intervals'],
+      conversation_count: 1,
+      observation_count: 1,
+      proposition_count: 0,
+      proposition_update_count: 0,
+      has_user_memory: true,
+      has_evolved_memory: true,
+      sections: v2Bundle.manifest.sections,
+      session_count: 2,
+      feedback_count: 5,
+      personalization_signals_count: 7,
+      screen_history_frames_count: 12,
+      checksum: 'a'.repeat(64),
+    });
+  });
+
   test('syncImportedTimingIntervals skips when timing_intervals was not applied', async () => {
     const readIntervals = jest.fn(() => DEFAULT_TIMING_INTERVALS);
     const applyToSensing = jest.fn();

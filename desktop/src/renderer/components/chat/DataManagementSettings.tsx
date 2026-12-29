@@ -217,6 +217,16 @@ export default function DataManagementSettings({
                   {exportResult.summary.proposition_count} proposition(s),{' '}
                   {exportResult.summary.proposition_update_count} update(s)
                 </li>
+                {exportResult.summary.schema_version >= 2 && (
+                  <li>
+                    {exportResult.summary.session_count ?? 0} session(s),{' '}
+                    {exportResult.summary.feedback_count ?? 0} feedback,{' '}
+                    {exportResult.summary.personalization_signals_count ?? 0}{' '}
+                    signal(s),{' '}
+                    {exportResult.summary.screen_history_frames_count ?? 0}{' '}
+                    screen frame(s)
+                  </li>
+                )}
                 <li>
                   Secrets redacted:{' '}
                   {exportResult.summary.redacted_secrets_count}
