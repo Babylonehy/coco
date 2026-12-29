@@ -152,8 +152,31 @@ tutor, personalization, and wake-word runtimes, plus the embedded agent runtime.
 Users connect their own model providers or local endpoints after installation.
 Builds still download dependencies, and macOS signing contacts Apple.
 
-The workflow installs both npm lockfiles and the locked Python dependencies,
-checks the embedded agent and frozen Python runtime, then builds the installers.
+The workflow installs both npm lockfiles, the locked Python dependencies, and
+the Rust toolchain to compile and bundle the `_sensing_native` PyO3 extension
+(`lib/sensing/native/`) for each target architecture (`aarch64-apple-darwin`,
+`x86_64-apple-darwin`, `x86_64-pc-windows-msvc`). Before signing, it checks the
+embedded agent runtime, runs `tutor-server --dependency-smoke-test`, and runs
+`sensing-server --native-smoke-test` to verify the frozen bundle uses the Rust
+backend rather than falling back to pure Python. Local `npm run build:python`
+also builds `_sensing_native` automatically when `cargo` is installed (set
+`COCO_REQUIRE_NATIVE_ACCEL=1` to fail if Rust is unavailable, or
+`COCO_SKIP_NATIVE_ACCEL=1` to opt out locally).
+
+#### Automatic tagging & tag-push releases
+
+In addition to manual `workflow_dispatch`, releases can be triggered in two ways:
+
+- **Push a version tag (`vX.Y.Z`)**: pushing a stable semver tag directly runs
+  **Package & Release (standalone)** across all platforms and publishes the
+  GitHub Release with auto-generated release notes.
+- **Bump `desktop/release/app/package.json` on `main`**: the **Auto-Tag &
+  Release** workflow (`.github/workflows/auto-tag.yml`) detects when the
+  committed version is strictly newer than the latest stable `v*` tag, creates
+  `v<version>` idempotently, and invokes `release.yml` via `workflow_call` (so
+  the full release runs end-to-end without hitting GitHub's `GITHUB_TOKEN`
+  tag-push trigger restriction).
+
 macOS releases require the GitHub secrets `MAC_CERT`, `MAC_CERT_PWD`,
 `APPLE_API_KEY_P8` (base64 encoded), `APPLE_API_KEY_ID`, and `APPLE_API_ISSUER`.
 Signing and notarization checkpoints allow failed jobs to resume within the same

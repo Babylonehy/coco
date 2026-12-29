@@ -1,0 +1,120 @@
+name: Auto-Tag & Release
+
+# Automatically creates a `v<version>` tag when `desktop/release/app/package.json`
+# is bumped to a newer stable semver on `main`, then invokes `release.yml` via
+# `workflow_call`. Calling `release.yml` directly avoids the GitHub Actions
+# limitation where tags pushed with `GITHUB_TOKEN` do not trigger `on: push: tags`.
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "desktop/release/app/package.json"
+  workflow_dispatch:
+    inputs:
+      platforms:
+        description: "Target platforms for the release if a new tag is created"
+        required: false
+        default: "all"
+        type: choice
+        options:
+          - all
+          - macos
+          - windows
+      dry_run:
+        description: "Evaluate version and tag status without creating a tag or release"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: coco-auto-tag
+  cancel-in-progress: false
+
+jobs:
+  check-and-tag:
+    runs-on: ubuntu-latest
+    outputs:
+      should_release: ${{ steps.tag.outputs.should_release }}
+      version: ${{ steps.tag.outputs.version }}
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Test auto-tag logic
+        run: node --test desktop/scripts/check-auto-tag.test.mjs
+
+      - name: Evaluate manifest version and create tag if bumped
+        id: tag
+        uses: actions/github-script@v7
+        env:
+          DRY_RUN: ${{ inputs.dry_run || false }}
+        with:
+          script: |
+            const path = require('node:path');
+            const { pathToFileURL } = require('node:url');
+            const { evaluateAutoTag, readAppManifestVersion } = await import(
+              pathToFileURL(path.resolve('desktop/scripts/check-auto-tag.mjs')).href
+            );
+
+            const version = readAppManifestVersion();
+            const tags = await github.paginate(github.rest.repos.listTags, {
+              ...context.repo,
+              per_page: 100,
+            });
+            const decision = evaluateAutoTag(version, tags.map((t) => t.name));
+
+            core.info(
+              `Manifest version: ${decision.version}; latest stable tag: ${decision.latestTag || '(none)'}; decision: ${decision.shouldTag ? 'TAG' : 'SKIP'} (${decision.reason})`,
+            );
+            core.setOutput('version', decision.version);
+            core.setOutput('tag', decision.tag);
+
+            if (!decision.shouldTag) {
+              core.setOutput('should_release', 'false');
+              return;
+            }
+
+            if (process.env.DRY_RUN === 'true') {
+              core.info(`Dry run enabled: skipping tag creation for ${decision.tag}.`);
+              core.setOutput('should_release', 'false');
+              return;
+            }
+
+            try {
+              await github.rest.git.createRef({
+                ...context.repo,
+                ref: `refs/tags/${decision.tag}`,
+                sha: context.sha,
+              });
+              core.info(`Created tag ${decision.tag} at ${context.sha}.`);
+              core.setOutput('should_release', 'true');
+            } catch (error) {
+              // Handle concurrent tag creation idempotently.
+              if (error.status === 422 && /Reference already exists/i.test(error.message || '')) {
+                core.info(`Tag ${decision.tag} was already created concurrently; skipping.`);
+                core.setOutput('should_release', 'false');
+                return;
+              }
+              throw error;
+            }
+
+  release:
+    needs: check-and-tag
+    if: needs.check-and-tag.outputs.should_release == 'true'
+    uses: ./.github/workflows/release.yml
+    with:
+      version: ${{ needs.check-and-tag.outputs.version }}
+      platforms: ${{ inputs.platforms || 'all' }}
+      tag_exists: true
+    secrets: inherit

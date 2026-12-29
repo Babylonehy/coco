@@ -1,11 +1,14 @@
 """Build Coco's Python services into one shared onedir bundle."""
 
+import importlib.util
+import os
 import platform
 from pathlib import Path
 
 from PyInstaller.utils.hooks import (
     collect_data_files,
     collect_dynamic_libs,
+    collect_submodules,
     copy_metadata,
 )
 
@@ -68,11 +71,30 @@ SENSING_HIDDEN_IMPORTS = COMMON_HIDDEN_IMPORTS + [
     "redis.asyncio.client",
     # workspace and image processing packages
     "sensing",
+    "sensing.native_accel",
+    "sensing.native_smoke",
     "numpy",
     "PIL",
     "shapely",
     "mss",
 ]
+
+REQUIRE_NATIVE_ACCEL = os.environ.get("COCO_REQUIRE_NATIVE_ACCEL", "").lower() in (
+    "1",
+    "true",
+    "yes",
+)
+HAS_SENSING_NATIVE = importlib.util.find_spec("_sensing_native") is not None
+if REQUIRE_NATIVE_ACCEL and not HAS_SENSING_NATIVE:
+    raise RuntimeError(
+        "COCO_REQUIRE_NATIVE_ACCEL is set, but _sensing_native is not installed "
+        "in the packaging Python environment. Build lib/sensing/native first."
+    )
+
+SENSING_NATIVE_BINARIES = []
+if HAS_SENSING_NATIVE:
+    SENSING_HIDDEN_IMPORTS += collect_submodules("_sensing_native")
+    SENSING_NATIVE_BINARIES = collect_dynamic_libs("_sensing_native")
 
 PERSONALIZATION_HIDDEN_IMPORTS = COMMON_HIDDEN_IMPORTS + [
     "personalization",
@@ -149,7 +171,7 @@ tutor = Analysis(
 sensing = Analysis(
     [str(SENSING_ENTRY)],
     pathex=[str(ROOT)],
-    binaries=collect_dynamic_libs("shapely"),
+    binaries=collect_dynamic_libs("shapely") + SENSING_NATIVE_BINARIES,
     datas=sensing_datas,
     hiddenimports=SENSING_HIDDEN_IMPORTS,
     hookspath=[],

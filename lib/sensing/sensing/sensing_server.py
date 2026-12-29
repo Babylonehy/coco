@@ -1386,4 +1386,12 @@ def main(
 
 
 if __name__ == "__main__":
+    import sys
+
+    if sys.argv[1:] == ["--native-smoke-test"]:
+        from sensing.native_smoke import main as native_smoke_main
+
+        native_smoke_main()
+        raise SystemExit(0)
+
     chz.entrypoint(main, allow_hyphens=True)
