@@ -45,6 +45,32 @@ test('combines both Mac architectures without overwriting update metadata', asyn
   assert.equal(YAML.parse(fs.readFileSync(path.join(destination, 'latest.yml'), 'utf8')).version, '0.2.0');
 });
 
+test('supports Apple Silicon macOS and Windows release without Intel macOS', async (t) => {
+  const { source, destination, add } = fixture(t);
+  const arm = add('arm64');
+  const windows = add('windows');
+  await prepareReleaseArtifacts(source, destination, '0.2.0');
+  const mac = YAML.parse(fs.readFileSync(path.join(destination, 'latest-mac.yml'), 'utf8'));
+  assert.deepEqual(mac.files.map((file) => file.url), [arm.filename]);
+  assert.equal(mac.path, arm.filename);
+  assert.equal(mac.sha512, arm.manifest.files[0].sha512);
+  assert.ok(fs.existsSync(path.join(destination, arm.filename)));
+  assert.ok(fs.existsSync(path.join(destination, `${arm.filename}.blockmap`)));
+  assert.ok(fs.existsSync(path.join(destination, windows.filename)));
+  assert.ok(fs.existsSync(path.join(destination, `${windows.filename}.blockmap`)));
+  assert.equal(YAML.parse(fs.readFileSync(path.join(destination, 'latest.yml'), 'utf8')).version, '0.2.0');
+});
+
+test('supports an Apple Silicon macOS-only release', async (t) => {
+  const { source, destination, add } = fixture(t);
+  const arm = add('arm64');
+  await prepareReleaseArtifacts(source, destination, '0.2.0');
+  const mac = YAML.parse(fs.readFileSync(path.join(destination, 'latest-mac.yml'), 'utf8'));
+  assert.deepEqual(mac.files.map((file) => file.url), [arm.filename]);
+  assert.equal(mac.path, arm.filename);
+  assert.ok(!fs.existsSync(path.join(destination, 'latest.yml')));
+});
+
 test('supports a Windows-only release', async (t) => {
   const { source, destination, add } = fixture(t);
   add('windows');

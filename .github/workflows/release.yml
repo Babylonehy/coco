@@ -188,13 +188,13 @@ jobs:
         run: |
           case "$PLATFORMS" in
             macos)
-              echo 'result={"include":[{"os":"macos-15","platform":"macos","arch":"arm64","rust_target":"aarch64-apple-darwin"},{"os":"macos-15-intel","platform":"macos-x64","arch":"x64","rust_target":"x86_64-apple-darwin"}]}' >> $GITHUB_OUTPUT
+              echo 'result={"include":[{"os":"macos-15","platform":"macos","arch":"arm64","rust_target":"aarch64-apple-darwin"}]}' >> $GITHUB_OUTPUT
               ;;
             windows)
               echo 'result={"include":[{"os":"windows-latest","platform":"windows","arch":"x64","rust_target":"x86_64-pc-windows-msvc"}]}' >> $GITHUB_OUTPUT
               ;;
             all)
-              echo 'result={"include":[{"os":"macos-15","platform":"macos","arch":"arm64","rust_target":"aarch64-apple-darwin"},{"os":"macos-15-intel","platform":"macos-x64","arch":"x64","rust_target":"x86_64-apple-darwin"},{"os":"windows-latest","platform":"windows","arch":"x64","rust_target":"x86_64-pc-windows-msvc"}]}' >> $GITHUB_OUTPUT
+              echo 'result={"include":[{"os":"macos-15","platform":"macos","arch":"arm64","rust_target":"aarch64-apple-darwin"},{"os":"windows-latest","platform":"windows","arch":"x64","rust_target":"x86_64-pc-windows-msvc"}]}' >> $GITHUB_OUTPUT
               ;;
             *)
               echo "Unsupported platforms value: $PLATFORMS" >&2

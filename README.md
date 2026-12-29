@@ -50,12 +50,12 @@ Recent architectural upgrades overhaul Coco's sensing pipeline, runtime responsi
 - Displays SVG target highlights and connector lines to the relevant on-screen region, with one-click direct copy and thumbs up/down feedback ratings.
 
 ### Native Extension Packaging & Release Automation
-- Cross-platform `_sensing_native` wheels are compiled via `maturin` for `aarch64-apple-darwin`, `x86_64-apple-darwin`, and `x86_64-pc-windows-msvc` and bundled into the shared PyInstaller runtime ([`build-python.js`](desktop/.erb/scripts/build-python.js), [`.github/workflows/release.yml`](.github/workflows/release.yml)).
+- Cross-platform `_sensing_native` wheels are compiled via `maturin` for `aarch64-apple-darwin` and `x86_64-pc-windows-msvc` and bundled into the shared PyInstaller runtime ([`build-python.js`](desktop/.erb/scripts/build-python.js), [`.github/workflows/release.yml`](.github/workflows/release.yml)).
 - Release builds enforce native bundling with `COCO_REQUIRE_NATIVE_ACCEL=1` and run pre-signing `sensing-server --native-smoke-test` (alongside `tutor-server --dependency-smoke-test`) before packaging. Automated tagging and release workflows (`.github/workflows/auto-tag.yml`, `.github/workflows/release.yml`) publish signed updates on version bumps or `vX.Y.Z` tags.
 
 ## Quickstart
 
-Download and install the latest [release version](https://github.com/collaborative-agents/coco/releases/latest) to use Coco directly. We support **macOS (Apple Silicon)**, **macOS (Intel)**, and **Windows**.
+Download and install the latest [release version](https://github.com/collaborative-agents/coco/releases/latest) to use Coco directly. We support **macOS (Apple Silicon)** and **Windows**.
 
 To run from source, install [uv](https://docs.astral.sh/uv/) and [Node.js](https://nodejs.org/), then run:
 

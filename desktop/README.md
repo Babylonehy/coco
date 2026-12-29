@@ -144,7 +144,7 @@ that run. Commit the release changes to `main` before starting it.
   version bump takes precedence over older tags. An explicit newer stable version
   is also accepted; existing tags cannot be reused.
 - **Release notes:** enter the changes users should see on the GitHub release.
-- **Platforms:** choose macOS (Apple Silicon and Intel), Windows, or all.
+- **Platforms:** choose macOS (Apple Silicon), Windows, or all.
 
 These builds require no hosted Coco backend, gateway, router URL, model API key,
 or account-service secret. The installer includes the local Python screen understanding,
@@ -155,7 +155,7 @@ Builds still download dependencies, and macOS signing contacts Apple.
 The workflow installs both npm lockfiles, the locked Python dependencies, and
 the Rust toolchain to compile and bundle the `_sensing_native` PyO3 extension
 (`lib/sensing/native/`) for each target architecture (`aarch64-apple-darwin`,
-`x86_64-apple-darwin`, `x86_64-pc-windows-msvc`). Before signing, it checks the
+`x86_64-pc-windows-msvc`). Before signing, it checks the
 embedded agent runtime, runs `tutor-server --dependency-smoke-test`, and runs
 `sensing-server --native-smoke-test` to verify the frozen bundle uses the Rust
 backend rather than falling back to pure Python. Local `npm run build:python`
@@ -183,8 +183,8 @@ Signing and notarization checkpoints allow failed jobs to resume within the same
 workflow run.
 
 Successful runs publish installers, blockmaps, and stable update metadata to
-`collaborative-agents/coco`. The two macOS architectures share a merged
-`latest-mac.yml`; Windows uses `latest.yml`. The assembly step validates every
+`collaborative-agents/coco`. macOS (Apple Silicon) uses `latest-mac.yml`;
+Windows uses `latest.yml`. The assembly step validates every
 update file's checksum before publication. Packaged apps check GitHub Releases
 for updates. Running the workflow publishes a public release; local
 `npm run package` builds installers without publishing.
