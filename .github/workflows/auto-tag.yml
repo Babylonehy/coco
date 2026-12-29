@@ -117,4 +117,5 @@ jobs:
       version: ${{ needs.check-and-tag.outputs.version }}
       platforms: ${{ inputs.platforms || 'all' }}
       tag_exists: true
+      from_workflow_call: true
     secrets: inherit
