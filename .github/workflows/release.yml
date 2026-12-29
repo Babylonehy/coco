@@ -45,6 +45,11 @@ on:
         required: false
         default: false
         type: boolean
+      from_workflow_call:
+        description: "Internal marker automatically set to true on workflow_call invocations"
+        required: false
+        default: true
+        type: boolean
 
 permissions:
   contents: write
@@ -61,7 +66,7 @@ jobs:
       version: ${{ steps.version.outputs.version }}
     steps:
       - name: Require main branch
-        if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main'
+        if: ${{ github.event_name == 'workflow_dispatch' && !inputs.from_workflow_call && github.ref != 'refs/heads/main' }}
         run: |
           echo "Standalone releases must be dispatched from main." >&2
           exit 1
@@ -79,72 +84,63 @@ jobs:
         uses: actions/github-script@v7
         env:
           EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
+          FROM_WORKFLOW_CALL: ${{ inputs.from_workflow_call || false }}
+          TAG_EXISTS: ${{ inputs.tag_exists || false }}
           REQUESTED_VERSION: ${{ inputs.version || '' }}
         with:
           script: |
-            const stable = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
-            const eventName = process.env.EVENT_NAME;
+            const {
+              classifyReleaseTrigger,
+              resolveReleaseTrigger,
+            } = require('./desktop/scripts/resolve-release-trigger.cjs');
 
-            if (eventName === 'push') {
-              const refName = process.env.REF_NAME || '';
-              if (!refName.startsWith('v')) {
-                core.setFailed(`Tag push "${refName}" must start with "v".`);
-                return;
-              }
-              const version = refName.slice(1);
-              if (!stable.test(version)) {
-                core.setFailed(`Tag "${refName}" is not a stable semver tag (expected vX.Y.Z).`);
-                return;
-              }
-              core.setOutput('version', version);
-              core.info(`Tag push trigger: building ${version} from ${refName}`);
-              await core.summary.addHeading('Release version').addTable([
-                ['Trigger', `push (${refName})`],
-                ['Building', version],
-              ]).write();
+            const triggerInput = {
+              eventName: process.env.EVENT_NAME,
+              refType: process.env.REF_TYPE,
+              refName: process.env.REF_NAME,
+              fromWorkflowCall: process.env.FROM_WORKFLOW_CALL,
+              tagExists: process.env.TAG_EXISTS,
+              requestedVersion: process.env.REQUESTED_VERSION,
+            };
+
+            let result;
+            try {
+              const trigger = classifyReleaseTrigger(triggerInput);
+              const tags =
+                trigger === 'workflow_dispatch'
+                  ? (await github.paginate(github.rest.repos.listTags, { ...context.repo, per_page: 100 })).map(
+                      (tag) => tag.name,
+                    )
+                  : [];
+              result = resolveReleaseTrigger({ ...triggerInput, tags });
+            } catch (error) {
+              core.setFailed(error.message);
               return;
             }
 
-            if (eventName === 'workflow_call') {
-              const version = (process.env.REQUESTED_VERSION || '').trim();
-              if (!stable.test(version)) {
-                core.setFailed(`workflow_call version "${version}" must be a stable semver (X.Y.Z without v).`);
-                return;
-              }
-              core.setOutput('version', version);
-              core.info(`workflow_call trigger: building ${version}`);
-              await core.summary.addHeading('Release version').addTable([
-                ['Trigger', 'workflow_call'],
-                ['Building', version],
-              ]).write();
-              return;
-            }
-
-            const resolve = require('./desktop/scripts/resolve-release-version.cjs');
-            const tags = await github.paginate(github.rest.repos.listTags, { ...context.repo, per_page: 100 });
-            const result = resolve(process.env.REQUESTED_VERSION, tags.map(tag => tag.name));
             core.setOutput('version', result.version);
-            core.info(`Latest stable tag: ${result.current || '(none)'}; building: ${result.version}`);
-            await core.summary.addHeading('Release version').addTable([
-              ['Latest stable tag', result.current || '(none)'],
-              ['Suggested next version', result.suggested],
-              ['Building', result.version],
-            ]).write();
+            core.setOutput('trigger', result.trigger);
+            core.setOutput('require_release_notes', String(result.requireReleaseNotes));
+            core.setOutput('expect_existing_tag', String(result.expectExistingTag));
+            core.info(result.logMessage);
+            await core.summary.addHeading('Release version').addTable(result.summaryRows).write();
 
       - name: Validate stable release version
         shell: bash
         env:
-          EVENT_NAME: ${{ github.event_name }}
+          REQUIRE_RELEASE_NOTES: ${{ steps.version.outputs.require_release_notes }}
           RELEASE_VERSION: ${{ steps.version.outputs.version }}
           RELEASE_NOTES: ${{ inputs.release_notes || '' }}
         run: |
           node --test desktop/scripts/set-release-version.test.mjs
           node --test desktop/scripts/resolve-release-version.test.cjs
+          node --test desktop/scripts/resolve-release-trigger.test.cjs
           node --test desktop/scripts/check-auto-tag.test.mjs
           node --test desktop/scripts/build-python.test.mjs
           node desktop/scripts/set-release-version.mjs "$RELEASE_VERSION"
-          if [[ "$EVENT_NAME" == "workflow_dispatch" && -z "${RELEASE_NOTES//[[:space:]]/}" ]]; then
+          if [[ "$REQUIRE_RELEASE_NOTES" == "true" && -z "${RELEASE_NOTES//[[:space:]]/}" ]]; then
             echo "Release notes must describe what's new in this version" >&2
             exit 1
           fi
@@ -152,15 +148,12 @@ jobs:
       - name: Prevent reusing a release tag or existing release
         uses: actions/github-script@v7
         env:
-          EVENT_NAME: ${{ github.event_name }}
-          TAG_EXISTS: ${{ inputs.tag_exists || false }}
+          EXPECT_EXISTING_TAG: ${{ steps.version.outputs.expect_existing_tag }}
           RELEASE_VERSION: ${{ steps.version.outputs.version }}
         with:
           script: |
             const tag = `v${process.env.RELEASE_VERSION}`;
-            const expectExistingTag =
-              process.env.EVENT_NAME === 'push' ||
-              (process.env.EVENT_NAME === 'workflow_call' && process.env.TAG_EXISTS === 'true');
+            const expectExistingTag = process.env.EXPECT_EXISTING_TAG === 'true';
 
             if (!expectExistingTag) {
               try {
