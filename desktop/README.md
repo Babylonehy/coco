@@ -179,6 +179,8 @@ In addition to manual `workflow_dispatch`, releases can be triggered in two ways
 
 macOS releases require the GitHub secrets `MAC_CERT`, `MAC_CERT_PWD`,
 `APPLE_API_KEY_P8` (base64 encoded), `APPLE_API_KEY_ID`, and `APPLE_API_ISSUER`.
+macOS Apple Silicon builds target `macos-15` and automatically fall back to
+`macos-14` if `macos-15` fails to acquire a hosted runner before the job starts.
 Signing and notarization checkpoints allow failed jobs to resume within the same
 workflow run.
 
