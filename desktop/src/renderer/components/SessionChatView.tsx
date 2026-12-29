@@ -43,6 +43,7 @@ import LocalModelPicker from './chat/LocalModelPicker';
 import type { ModelThinking } from '../../shared/model-thinking';
 import MemorySettings from './chat/MemorySettings';
 import ScreenHistorySettings from './chat/ScreenHistorySettings';
+import DataManagementSettings from './chat/DataManagementSettings';
 
 export { ToolCallCard } from './chat/ToolCallCard';
 
@@ -1649,6 +1650,52 @@ export default function SessionChatView() {
                     }}
                   />
                   </>
+                ),
+                data: (
+                  <DataManagementSettings
+                    onImported={async () => {
+                      const ipc = window.electron?.ipcRenderer;
+                      if (!ipc) return;
+                      try {
+                        const [savedConvs, memResp, profileResp] =
+                          await Promise.all([
+                            ipc.invoke('get-chat-conversations'),
+                            ipc.invoke('get-memory'),
+                            ipc.invoke('get-profile'),
+                          ]);
+                        if (Array.isArray(savedConvs)) {
+                          setConversations(
+                            savedConvs.filter(
+                              (conversation: SavedConversation) =>
+                                conversation.messages.length > 0,
+                            ),
+                          );
+                        }
+                        const mem = String(
+                          (memResp as { memory?: unknown })?.memory ?? '',
+                        );
+                        setMemoryDraft(mem);
+                        setMemoryLoaded(mem);
+                        if (profileResp && typeof profileResp === 'object') {
+                          const p = profileResp as {
+                            tutorScenario?: string;
+                            hideAvatar?: boolean;
+                          };
+                          setProfile({
+                            scenario:
+                              typeof p.tutorScenario === 'string'
+                                ? p.tutorScenario
+                                : 'everyday_support',
+                            aiTools: [],
+                            hideAvatar: p.hideAvatar === true,
+                          });
+                          setEditHideAvatar(p.hideAvatar === true);
+                        }
+                      } catch {
+                        /* Best-effort UI refresh after import. */
+                      }
+                    }}
+                  />
                 ),
                 usage: <TokenUsageSettings />,
                 health: (

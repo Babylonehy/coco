@@ -172,6 +172,10 @@ export type Channels =
   // Long-term agent memory (view/edit)
   | 'get-memory'
   | 'save-memory'
+  // User data import / export
+  | 'export-user-data'
+  | 'select-import-data-file'
+  | 'import-user-data'
   // Observation history
   | 'toggle-observation-history'
   | 'open-observation-history'
