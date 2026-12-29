@@ -89,12 +89,39 @@ class GuidanceResponse(BaseModel):
     tool_calls: list[dict] = Field(default_factory=list)
 
 
+class TargetRect(BaseModel):
+    x: float
+    y: float
+    width: float
+    height: float
+    normalized: bool | None = None
+    coordinate_space: Literal["logical", "physical", "normalized"] | None = None
+
+
+class AnchorPoint(BaseModel):
+    x: float
+    y: float
+    normalized: bool | None = None
+    coordinate_space: Literal["logical", "physical", "normalized"] | None = None
+
+
+class DisplayBounds(BaseModel):
+    x: float
+    y: float
+    width: float
+    height: float
+    scale_factor: float | None = None
+
+
 class InstantSuggestionRequest(BaseModel):
     observation: str
     image_paths: list[str] | None = None
     task_label: str | None = None
     scenario: str = "everyday_support"
     ai_tools: list[str] = []
+    target_rect: TargetRect | None = None
+    anchor: AnchorPoint | None = None
+    display_bounds: DisplayBounds | None = None
 
 
 class InstantSuggestionResponse(BaseModel):
@@ -107,6 +134,9 @@ class InstantSuggestionResponse(BaseModel):
     dimensions: list[
         Literal["execution", "judgment", "learning", "attention", "motivation"]
     ] = Field(default_factory=list)
+    target_rect: TargetRect | None = None
+    anchor: AnchorPoint | None = None
+    display_bounds: DisplayBounds | None = None
     llm_metrics: dict | None = None
 
 
@@ -494,6 +524,12 @@ async def suggestion_instant(req: InstantSuggestionRequest):
             tutor.memory if tutor is not None else TutorSystem._load_memory(),
             req.image_paths,
         )
+        if not result.get("target_rect") and req.target_rect is not None:
+            result["target_rect"] = req.target_rect.model_dump(exclude_none=True)
+        if not result.get("anchor") and req.anchor is not None:
+            result["anchor"] = req.anchor.model_dump(exclude_none=True)
+        if not result.get("display_bounds") and req.display_bounds is not None:
+            result["display_bounds"] = req.display_bounds.model_dump(exclude_none=True)
         result["llm_metrics"] = llm_metrics
         return InstantSuggestionResponse(**result)
     except Exception as e:

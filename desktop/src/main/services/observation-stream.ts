@@ -1,5 +1,11 @@
 import log from 'electron-log';
 
+import type {
+  OverlayAnchor,
+  OverlayDisplayBounds,
+  OverlayRect,
+} from '../../shared/suggestion-overlay';
+
 export interface LLMCallMetrics {
   call_id?: string;
   operation?: string | null;
@@ -29,6 +35,9 @@ export interface ObservationEvent {
   image_paths?: string[];
   /** "yes"/"no" — whether the user is applying AI output (discernment opportunities). */
   applying_ai_output?: string;
+  target_rect?: OverlayRect | null;
+  anchor?: OverlayAnchor | null;
+  display_bounds?: OverlayDisplayBounds | null;
   llm_metrics?: LLMCallMetrics;
 }
 

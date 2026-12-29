@@ -220,7 +220,16 @@ export type Channels =
   | 'wake-word-capture-paused-changed'
   | 'wake-word-capture-status'
   | 'wake-word-capture-renderer-ready'
-  | 'wake-word-capture-window-ready';
+  | 'wake-word-capture-window-ready'
+  // Transparent desktop suggestion overlay
+  | 'show-suggestion-overlay'
+  | 'suggestion-overlay-show'
+  | 'suggestion-overlay-layout'
+  | 'suggestion-overlay-pointer'
+  | 'suggestion-overlay-resize'
+  | 'suggestion-overlay-painted'
+  | 'suggestion-overlay-dismiss'
+  | 'suggestion-overlay-copy';
 
 const electronHandler = {
   platform: process.platform,

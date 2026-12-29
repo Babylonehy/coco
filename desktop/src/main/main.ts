@@ -1,5 +1,11 @@
 import registerReactiveChat from './reactive-chat';
 import createProactiveNotifications from './proactive-notifications';
+import createSuggestionOverlay from './suggestion-overlay';
+import {
+  extractSpatialTarget,
+  resolveOverlayCopyText,
+  type SuggestionOverlayPayload,
+} from '../shared/suggestion-overlay';
 import type { ChatSeed, InstantSuggestion } from './proactive-types';
 import ensureChatConversation from './chat-conversation';
 import { PersonalizationScheduler } from './services/personalization-scheduler';
@@ -152,6 +158,22 @@ const proactive = createProactiveNotifications({
   startSession: createProactiveTutorSession,
   endSession: endCurrentSession,
 });
+const suggestionOverlay = createSuggestionOverlay({
+  ipc: ipcMain,
+  preload: () => preloadPath(),
+});
+
+ipcMain.removeAllListeners('show-suggestion-overlay');
+ipcMain.on(
+  'show-suggestion-overlay',
+  (
+    _event,
+    payload: Omit<SuggestionOverlayPayload, 'id'> & { id?: string },
+  ) => {
+    if (!payload || typeof payload.message !== 'string') return;
+    suggestionOverlay.showOverlay(payload);
+  },
+);
 
 registerPiProvider(() => agentRuns.busy, () => agentRuns.dispose());
 registerMcpConnections(() => agentRuns.busy, () => agentRuns.dispose());
@@ -3126,6 +3148,7 @@ async function applyCocoSleepMode(sleeping: boolean, { wakeAfterPersonalization 
     proactive.clearInvite();
     suggestionCache.clear();
     proactive.dismissNotification();
+    suggestionOverlay.dismissOverlay();
     stopObservationStream();
     serviceManager.configureServiceEnv('sensing-server', { COCO_RESET_TUTOR_ON_START: '0' });
     if (servicesStarted && sensingEnabled) {
@@ -3474,6 +3497,9 @@ function precomputeSuggestion(event: {
   task_label?: string;
   scenario?: string;
   image_paths?: string[];
+  target_rect?: InstantSuggestion['target_rect'];
+  anchor?: InstantSuggestion['anchor'];
+  display_bounds?: InstantSuggestion['display_bounds'];
 }): Promise<InstantSuggestion | null> | undefined {
   const id = event.observation_id;
   if (!sensingEnabled || !id) return undefined;
@@ -3495,6 +3521,9 @@ function precomputeSuggestion(event: {
         task_label: event.task_label ?? null,
         scenario: event.scenario || scenario,
         ai_tools: aiTools,
+        ...(event.target_rect ? { target_rect: event.target_rect } : {}),
+        ...(event.anchor ? { anchor: event.anchor } : {}),
+        ...(event.display_bounds ? { display_bounds: event.display_bounds } : {}),
       },
       { timeout: SUGGESTION_REQUEST_TIMEOUT_MS },
     )
@@ -3580,12 +3609,13 @@ ipcMain.on(
       status?: string;
       rawObservation?: string;
       suggestion?: InstantSuggestion;
-      surface?: 'bubble' | 'notification';
+      surface?: 'bubble' | 'notification' | 'overlay';
       copyPromptToInput?: boolean;
       execute?: boolean;
     },
   ) => {
     if (payload?.surface === 'notification') proactive.dismissNotification();
+    if (payload?.surface === 'overlay') suggestionOverlay.dismissOverlay();
 
     const suggestion = payload?.suggestion;
     if (!suggestion) return;
@@ -4720,6 +4750,58 @@ function subscribeToObservations() {
       // way, falling back to the chat flow only on a cache miss.
       if (status && PRECOMPUTE_STATUSES.has(status)) {
         const suggestionPromise = precomputeSuggestion(event);
+        void suggestionPromise?.then((value) => {
+          if (!value || !sensingEnabled || isCocoSleeping()) return;
+          const spatialTarget = extractSpatialTarget(value, event);
+          if (spatialTarget) {
+            const suggestion: InstantSuggestion =
+              value.kind === 'delegate'
+                ? {
+                    ...value,
+                    availableTools: buildAvailableTools(value.targetTool),
+                  }
+                : value;
+            const detail =
+              suggestion.kind === 'delegate'
+                ? suggestion.prompt
+                : suggestion.body;
+            const message = detail || suggestion.copyText || suggestion.title;
+            suggestionOverlay.showOverlay({
+              title: suggestion.title,
+              message,
+              copyText: resolveOverlayCopyText({
+                copyText: suggestion.copyText,
+                message,
+                suggestion,
+              }),
+              kind: suggestion.kind,
+              observationId: event.observation_id,
+              status,
+              rawObservation: event.observation
+                ? cleanObservation(event.observation)
+                : undefined,
+              suggestion,
+              target: spatialTarget,
+            });
+            const sensingPort = process.env.SENSING_PORT || '8080';
+            axios
+              .post(
+                `http://127.0.0.1:${sensingPort}/feedback`,
+                {
+                  kind: 'shown',
+                  surface: 'overlay',
+                  observation_id: event.observation_id ?? null,
+                  status,
+                },
+                { timeout: 3000 },
+              )
+              .catch((err) => {
+                log.warn(
+                  `[Feedback] failed to post: ${(err as Error).message}`,
+                );
+              });
+          }
+        });
         void suggestionPromise?.then((suggestion) => {
           if (!suggestion?.title?.trim() || !sensingEnabled || isCocoSleeping() ||
               hideAvatarMode || latestAvatarSuggestionObservationId !== event.observation_id ||
@@ -4823,6 +4905,7 @@ app
       latestHiddenSuggestionObservationId = undefined;
       suggestionCache.clear();
       proactive.dismissNotification();
+      suggestionOverlay.dismissOverlay();
       if (avatarWindow && !avatarWindow.isDestroyed()) {
         avatarWindow.webContents.send('system-suspend');
       }
@@ -4839,6 +4922,7 @@ app
       latestHiddenSuggestionObservationId = undefined;
       suggestionCache.clear();
       proactive.dismissNotification();
+      suggestionOverlay.dismissOverlay();
       if (avatarWindow && !avatarWindow.isDestroyed()) {
         // Send this again in case the renderer was frozen before handling the
         // suspend event.
