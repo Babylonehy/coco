@@ -23,6 +23,22 @@ test('writes the Mac update feed before a directory build is signed', async (t) 
   });
 });
 
+test('local Fixed builds carry a signed marker and no upstream update feed', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'coco-local-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  await afterPack({
+    electronPlatformName: 'darwin',
+    appOutDir: dir,
+    packager: {
+      appInfo: { id: 'local.example.coco.fixed' },
+      config: { publish: { provider: 'github', owner: 'example', repo: 'upstream' } },
+      getResourcesDir: () => dir,
+    },
+  });
+  assert.equal(fs.readFileSync(path.join(dir, 'coco-fixed-local'), 'utf8'), 'local.example.coco.fixed\n');
+  assert.equal(fs.existsSync(path.join(dir, 'app-update.yml')), false);
+});
+
 test('leaves Windows update configuration to electron-builder', async () => {
   await afterPack({ electronPlatformName: 'win32' });
 });

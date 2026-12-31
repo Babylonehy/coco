@@ -354,7 +354,7 @@ jobs:
         working-directory: ./desktop
         run: node scripts/retry-command.mjs npx electron-builder build --publish never --${{ inputs.arch }} --prepackaged "$APP_PATH" -c.mac.notarize=false
 
-      - name: Package unsigned macOS app
+      - name: Package and verify ad-hoc signed macOS app
         if: startsWith(inputs.platform, 'macos') && steps.macos_signing.outputs.signing_enabled != 'true'
         working-directory: ./desktop
         env:
@@ -363,8 +363,7 @@ jobs:
           node scripts/retry-command.mjs npx electron-builder build
           --publish never
           --${{ inputs.arch }}
-          -c.mac.identity=null
-          -c.mac.forceCodeSigning=false
+          -c.mac.sign=./scripts/sign-macos-adhoc.cjs
           -c.mac.notarize=false
 
       - name: Package Electron app (Windows)

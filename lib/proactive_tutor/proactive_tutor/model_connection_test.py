@@ -49,7 +49,8 @@ def test_connection(model: str, include_image: bool) -> str:
     response, _ = chat_completion(
         [{"role": "user", "content": content}],
         model=model,
-        max_tokens=8,
+        # Some OpenAI-compatible gateways reject very small output budgets.
+        max_tokens=64,
         # Some models, including GPT-5.5, only support their default sampling
         # temperature. ``None`` keeps the connection probe model-agnostic and
         # lets provider adapters omit the parameter entirely.

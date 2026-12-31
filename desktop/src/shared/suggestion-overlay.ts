@@ -81,6 +81,7 @@ export interface ComputedOverlayLayout {
 
 export interface SuggestionOverlayPayload {
   id: string;
+  lightBackground?: boolean;
   title: string;
   message: string;
   copyText?: string;

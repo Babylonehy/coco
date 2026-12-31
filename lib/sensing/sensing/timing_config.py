@@ -49,9 +49,9 @@ TIMING_INTERVAL_SPECS: tuple[TimingIntervalSpec, ...] = (
         group="capture",
         unit="seconds",
         default=60.0,
-        min_value=5.0,
+        min_value=1.0,
         max_value=600.0,
-        step=5.0,
+        step=1.0,
     ),
     TimingIntervalSpec(
         key="streamer_check_interval_seconds",
@@ -181,7 +181,7 @@ class TimingIntervalsConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     capture_frame_interval_ms: int = Field(default=200, ge=100, le=5000)
-    observer_interval_seconds: float = Field(default=60.0, ge=5.0, le=600.0)
+    observer_interval_seconds: float = Field(default=60.0, ge=1.0, le=600.0)
     streamer_check_interval_seconds: float = Field(default=20.0, ge=2.0, le=300.0)
     monitor_refresh_interval_ms: int = Field(default=2000, ge=500, le=30000)
     screen_history_interval_seconds: float = Field(default=5.0, ge=1.0, le=300.0)
@@ -208,7 +208,7 @@ class TimingIntervalsUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     capture_frame_interval_ms: int | None = Field(default=None, ge=100, le=5000)
-    observer_interval_seconds: float | None = Field(default=None, ge=5.0, le=600.0)
+    observer_interval_seconds: float | None = Field(default=None, ge=1.0, le=600.0)
     streamer_check_interval_seconds: float | None = Field(default=None, ge=2.0, le=300.0)
     monitor_refresh_interval_ms: int | None = Field(default=None, ge=500, le=30000)
     screen_history_interval_seconds: float | None = Field(default=None, ge=1.0, le=300.0)

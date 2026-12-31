@@ -1,114 +1,109 @@
-<p align="center" style="text-align: center;">
-  <img src="assets/github-logo.svg" alt="Coco" width="360">
-</p>
+# Coco Glance · Coco 功能改造版｜Rust 加速、透明指引与可调观察间隔
 
-<h3 align="center" style="text-align: center;">
-Proactive agent that grows with you
-</h3>
-<p align="center" style="text-align: center;">
-| <a href="https://nvlabs.github.io/deep-personalization/"><b>Blog</b></a> | <a href="https://arxiv.org/abs/2611.13457"><b>Paper</b></a> | <a href="https://github.com/mit-han-lab/cti-engine"><b>On-device Engine</b></a> | <a href="https://huggingface.co/collaborative-agents"><b>Data</b></a> |
-</p>
+**Coco Glance（一瞥）** 是基于 [Coco](https://github.com/collaborative-agents/coco) 的独立分支。它在你操作电脑时观察任务变化，需要提示时，把一句建议和指向目标的箭头放在当前窗口上。你可以复制建议、给出反馈，或把问题带进聊天继续处理。
 
----
+**An independent fork of Coco** with Rust-accelerated screen processing, transparent on-screen guidance, tunable observation timing and opt-in screenshot indexing. The desktop runs on Electron and React, with Python services for sensing and assistance.
 
-Coco is a desktop agent that observes your computer-use context and offers help when you need it. It spots repetitive work, brings together context across apps, and suggests useful next steps without waiting for a prompt.
+[从源码启动](#从源码启动) · [配置建议](#配置建议) · [Rust 加速](#rust-加速) · [macOS 签名与更新](#macos-签名与更新) · [English guide](#english-guide)
 
-Coco uses a **dual-agent architecture**:
+## 与原版有什么不同
 
-- **Always-on Observer Agent** follows your activity across apps, builds context, and identifies when help would be useful.
-- **Execution Agent**, built on [pi](https://github.com/earendil-works/pi), turns that context into action, with **computer-use and browser-use support**.
+| 你关心的体验 | Glance 的改动 |
+| --- | --- |
+| 找到操作位置 | 透明浮层只显示提示文字、操作按钮和可用的定位箭头。坐标缺失、箭头过短或与标签重叠时省略箭头。点赞或点踩后，提示自动收起。 |
+| 更快发现变化 | 定时观察的最短间隔从 5 秒降到 **1 秒**，默认仍为 60 秒。上一次观察还没完成时跳过本轮，避免截图排队。 |
+| 减少后台内存 | 可搜索的截图历史改为**默认关闭**。聊天和即时建议可以独立使用。菜单和气泡等辅助窗口按需创建，隐藏 30 秒后释放。 |
+| 处理高频画面 | 本分支用 Rust 扩展计算画面变化、处理遮罩和编码 JPEG。未安装扩展时，自动使用 NumPy 和 Pillow。 |
+| 兼容模型网关 | Health 检查的输出预算从 8 调到 64 tokens，减少兼容接口因参数过小而拒绝测试请求的情况。 |
+| 本机升级 | Apple Silicon 本地构建可复用独立钥匙串中的签名。更新前核验应用标识、证书和后台服务，身份不符时停止，替换失败时回滚。 |
 
-**Deploy local models with one command** using [CTI-engine](https://github.com/mit-han-lab/cti-engine) on **RTX 5090, RTX PRO 6000, and DGX Spark**, running Linux with **NVIDIA driver 580 or newer** and the **NVIDIA Container Toolkit**. See the [personalization and local deployment guide](lib/personalization/README.md) for commands and configuration.
+Rust 感知模块和打包支持已在本分支的 [感知改造](https://github.com/Babylonehy/coco/commit/7f8356256b8ed1da6a891602f392cdabd08ff15c) 与 [原生模块打包](https://github.com/Babylonehy/coco/commit/ebe7741d815c572c6cf597ff2b8ec4227d56b187) 中引入。本次在此基础上调整了观察调度、提示交互、内存管理和签名流程。
 
-### You can Use Coco to
+## 从源码启动
 
-- **Get help in the moment:** receive proactive suggestions when you're stuck, summarize what you're working on, and automate repetitive tasks.
-- **Build a local personal agent:** turn local compute into an AI agent that can grows with you
-- **Study proactive assistance:** export standardized training and activity data and derive workflows from daily usage
-
-## Architecture & Performance
-
-Recent architectural upgrades overhaul Coco's sensing pipeline, runtime responsiveness, desktop UX, data portability, and release automation:
-
-### Rust Native Sensing Hot Path & Performance
-- **GIL-free Rust acceleration (`_sensing_native`)**: High-frequency frame diffing (64×36 integer BT.601 grayscale grid), normalized region masking, and BGRA/RGB-to-JPEG encoding are offloaded from Python/Pillow to a Rust PyO3 extension in [`lib/sensing/native/`](lib/sensing/native/) that releases the Python GIL (`py.allow_threads`). When the native wheel is not installed, [`lib/sensing/sensing/native_accel.py`](lib/sensing/sensing/native_accel.py) transparently falls back to a pure-Python/NumPy/Pillow implementation with matching semantics.
-- **Non-blocking async pipeline**: Background image segmentation and database/processing work run off the event loop via `asyncio.to_thread` (`lib/sensing/sensing/streamer.py`).
-- **O(1) typing-burst JPEG flush & event state machine**: [`SensingStateMachine`](lib/sensing/sensing/event_state.py) decouples OS input callbacks from disk I/O by holding only the latest raw frame in memory during a typing burst, encoding `_first.jpg` and `_final.jpg` once per burst rather than re-encoding on every keystroke.
-- **True sleep/pause & app exclusions**: Explicit Sleep/manual pause is tracked independently from automatic idle and display-sleep pause so stray input never accidentally wakes an explicitly paused session. Capture, diffing, and indexing also skip configurable excluded apps, bundle IDs, and window titles (`lib/sensing/sensing/exclusions.py`).
-
-### Configurable Timing Intervals
-- Sensing capture, input debounce, and inactivity/sleep intervals (such as capture frame interval, observer/streamer intervals, display topology polling, screen history sampling, click/scroll debounce, keyboard session timeout, and inactivity/sleep timeouts) are validated and live-reloadable via backend APIs and the desktop **Settings → General** UI.
-- Configuration is defined in [`lib/sensing/sensing/timing_config.py`](lib/sensing/sensing/timing_config.py), persisted atomically to JSON, and shared across services via `COCO_TIMING_CONFIG_PATH`.
-
-### Standardized Data Export & Import (`schema_version: 2`)
-- Formal JSON Schema (Draft 2020-12) validated backup and restore via `GET /data/export`, `POST /data/import`, and `GET /data/export/schema` (`coco.backend-export.v2` in [`data_transfer.py`](lib/proactive_tutor/proactive_tutor/data_transfer.py) and [`data_transfer_schema.py`](lib/proactive_tutor/proactive_tutor/data_transfer_schema.py)).
-- Covers all 8 persisted backend sections: `settings`, `conversations`, `memory`, `session_records`, `personalization`, `sensing`, `screen_history`, and `runtime_data`.
-- Includes an integrity manifest with entity counts and per-section/bundle SHA-256 checksums, strict exclusion of credential files with default secret redaction, `merge` (default) and `overwrite` conflict modes plus `dry_run` preview, and full `schema_version: 1` backwards compatibility.
-
-### Transparent Desktop Suggestion Overlay
-- Proactive suggestions render in a non-focus-stealing, click-through-safe transparent Electron overlay window ([`suggestion-overlay.ts`](desktop/src/main/suggestion-overlay.ts), [`SuggestionOverlayView.tsx`](desktop/src/renderer/components/SuggestionOverlayView.tsx)) with multi-display and HiDPI coordinate mapping.
-- Displays SVG target highlights and connector lines to the relevant on-screen region, with one-click direct copy and thumbs up/down feedback ratings.
-
-### Native Extension Packaging & Release Automation
-- Cross-platform `_sensing_native` wheels are compiled via `maturin` for `aarch64-apple-darwin` and `x86_64-pc-windows-msvc` and bundled into the shared PyInstaller runtime ([`build-python.js`](desktop/.erb/scripts/build-python.js), [`.github/workflows/release.yml`](.github/workflows/release.yml)).
-- Release builds enforce native bundling with `COCO_REQUIRE_NATIVE_ACCEL=1` and run pre-signing `sensing-server --native-smoke-test` (alongside `tutor-server --dependency-smoke-test`) before packaging. Automated tagging and release workflows (`.github/workflows/auto-tag.yml`, `.github/workflows/release.yml`) publish signed updates on version bumps or `vX.Y.Z` tags.
-
-## Quickstart
-
-Download and install the latest [release version](https://github.com/collaborative-agents/coco/releases/latest) to use Coco directly. We support **macOS (Apple Silicon)** and **Windows**.
-
-To run from source, install [uv](https://docs.astral.sh/uv/) and [Node.js](https://nodejs.org/), then run:
+准备 [uv](https://docs.astral.sh/uv/)、Python 3.12 和 [Node.js 22](https://nodejs.org/)。要启用原生感知加速，再安装 [Rust 稳定版和 Cargo](https://rustup.rs/)。下列命令从本分支安装，原版发布包不包含本分支的全部改动。
 
 ```bash
-# 1. Clone
-git clone https://github.com/collaborative-agents/coco.git
+git clone https://github.com/Babylonehy/coco.git
 cd coco
+uv sync --locked
 
-# 2. Install packages for the Python services
-uv sync
-
-# (Optional) Build and install the Rust native sensing accelerator (_sensing_native)
-# Requires Rust/Cargo; without it, Coco automatically uses the pure-Python fallback.
+# 可选。安装并验证 Rust 模块。没有 Rust 时跳过这两行。
 uv pip install --no-deps --force-reinstall lib/sensing/native
+uv run --no-sync python -m sensing.native_smoke
 
-# 3. Launch the desktop app
 cd desktop
-npm install
-npm start
+uv run --no-project npm ci
+uv run --no-project npm --prefix release/app ci
+uv run --no-project npm start
 ```
 
-When packaging Python services locally (`npm run build:python` in `desktop/`), `_sensing_native` is built automatically if `cargo` is installed. Set `COCO_REQUIRE_NATIVE_ACCEL=1` to fail if Rust is unavailable, or `COCO_SKIP_NATIVE_ACCEL=1` to opt out locally.
+首次启动时，在 **Settings → Models** 选择模型和服务地址。屏幕理解模型需要支持图片输入。打开 **Settings → Health**，检查屏幕理解和 Tutor 两项的服务与模型是否都能连接。健康检查会发送测试请求，其中包含一张测试图片。
 
-Choose your model provider in onboarding or Settings. Coco supports local and hosted models.
+## 配置建议
 
-## Three ways to “Ask Coco”
+| 目标 | 设置位置 | 建议 |
+| --- | --- | --- |
+| 快速试用 | Settings → General → Timing intervals → Observer check interval | 设为 `1` 秒并保存。可选范围为 1–600 秒。切换任务或进行实际操作后观察提示。 |
+| 控制模型调用成本 | 同上 | 先保留默认的 `60` 秒。间隔越短，活跃时可能发送的图像请求越多。 |
+| 节省内存 | Settings → Memory → Save searchable screenshot history | 保持关闭。已有用户会沿用保存过的选择，升级时请核对开关。 |
+| 搜索之前的屏幕内容 | 同上 | 打开后，StreamEmbed 会对采样截图建立索引。默认每 5 秒采样一次，本地索引模型可能占用数 GB 内存。 |
 
-Besides receiving proactive support, you can ask Coco for help at any time:
+**1 秒是检查间隔。** 它不保证每秒都产生建议，也不保证模型在 1 秒内返回。空闲、画面未变或上一次请求仍在执行时，观察器可以跳过本轮。屏幕采集、主动观察、历史采样是三个独立设置。
 
-1. **Click the avatar or toolbar button** to open Coco and type your question.
-2. **Press Command + Shift + Space** to open Coco and attach a screenshot as visual context.
-3. **Say “Hey Coco”** for the lowest-friction, voice-first entry point. Voice activation must first be enabled in Settings.
+屏幕历史工作进程在没有新画面或查询时会退出，等待时长取 90 秒和两次采样间隔中的较大值。新画面或搜索可重新启动它。macOS 每 2 秒检查一次进程的物理内存占用，连续 3 次超过 7.5 GiB 时暂停索引。短时峰值可能超过这个值。要重试，请关掉历史开关再打开，或重启感知服务。详见[屏幕历史说明](lib/screen_history/README.md)。
 
-You can ask for help through text, voice, or visual context and get assistance instantly.
+直接运行后端时可用以下环境变量。桌面端已有的历史开关设置优先。
 
-## Documentation
+| 变量 | 用途 |
+| --- | --- |
+| `COCO_TIMING_CONFIG_PATH` | 指定各服务共享的时间参数 JSON 文件，详见[观察与休眠机制](lib/sensing/README.md)。 |
+| `COCO_SCREEN_HISTORY_ENABLED=1` | 为直接启动的服务启用可搜索截图历史。 |
+| `COCO_SCREEN_HISTORY_DIR` | 指定截图与索引的保存位置。 |
+| `COCO_REQUIRE_NATIVE_ACCEL=1` | 打包时要求 Rust 扩展可用，缺失或构建失败就停止。 |
+| `COCO_SKIP_NATIVE_ACCEL=1` | 跳过本地原生模块构建。不要与强制启用选项同时设置。 |
 
-- [Desktop app and development](desktop/README.md)
-- [Personalization and local deployment](lib/personalization/README.md)
+## Rust 加速
 
-## Privacy
+[`_sensing_native`](lib/sensing/native/) 是通过 PyO3 接入 Python 的 Rust 扩展。它在 64 × 36 的灰度网格上比较相邻帧，排除配置的遮罩区域，并将 BGRA 或 RGB 画面编码成 JPEG。计算时释放 Python GIL。聊天、模型请求与桌面界面仍由 Python 和 Electron 负责。
 
-Coco runs locally and has no telemetry or analytics. Settings and activity history stay on your machine. Screen understanding sends screenshots to your selected model provider; use a local model to keep that processing on your hardware. See [PRIVACY.md](PRIVACY.md) for details.
+如需更新 Rust 工具链，可在通过 rustup 安装的环境中执行 `rustup update stable`。修改 Rust 源码后，重新运行上方的安装和验证命令。验证输出应包含 `backend=rust`。打包 Apple Silicon 服务时，在 `desktop/` 目录执行以下命令。
 
+```bash
+COCO_REQUIRE_NATIVE_ACCEL=1 uv run --no-project npm run build:services
+uv run --no-project ./service-dist/coco-services/sensing-server --native-smoke-test
+```
 
-## Acknowledgments
+## macOS 签名与更新
 
-Thanks to Long Lin for the avatar design. Coco is built upon [GUM](https://github.com/GeneralUserModels/gum) and [pi](https://github.com/earendil-works/pi).
+本地签名版沿用 **coco Fixed.app** 的应用名。首次签名使用独立的 `Coco-Fixed-Signing` 钥匙串。新装使用通用标识，已有本地副本升级时沿用原标识。该渠道关闭上游自动更新，以免被不同签名的包覆盖。
 
+- **首次打包**请按[本地签名与安装步骤](desktop/README.md#updating-the-local-coco-fixed-build-on-apple-silicon)创建签名并安装。请保留钥匙串和密码。
+- **后续更新**先退出应用，在 `desktop/` 运行 `uv run --no-project npm run update:fixed`。如果 Python 或 Rust 有改动，先重建服务。
+- 从临时签名迁移、丢失密钥或重置系统隐私设置后，macOS 可能要求重新授权。签名一致性检查无法替代实际权限检查，请在 **Settings → Health** 核对。此本机签名流程不提供 Apple Developer ID 公证。
 
-## License
+## English guide
 
-[Apache License 2.0](LICENSE).
+Clone **`Babylonehy/coco`** and follow the [source setup](#从源码启动) with Python 3.12, uv and Node.js 22. The two optional Rust commands install the PyO3 extension and verify frame comparison and JPEG encoding. The Python fallback runs without Cargo.
+
+1. Choose a vision-capable model in **Settings → Models**. Check the model and service connections in **Settings → Health**.
+2. Set **General → Timing intervals → Observer check interval** to 1–600 seconds. The default is 60 seconds. A busy observer skips a tick. The interval does not set model latency.
+3. Leave **Memory → Save searchable screenshot history** off for live suggestions without the local indexer. Turn it on to search past screenshots. See [memory limits](lib/screen_history/README.md) and [local signing](desktop/README.md#updating-the-local-coco-fixed-build-on-apple-silicon).
+
+Click the avatar to chat, press **Command + Shift + Space** to include a screenshot on macOS, or enable voice activation to say “Hey Coco”. The observer identifies opportunities to help. The execution agent uses [pi](https://github.com/earendil-works/pi) for computer and browser tasks.
+
+## 数据与隐私 · Privacy
+
+屏幕录制允许读取画面，辅助功能可以监测输入和控制应用。仅向你信任的构建授予这些权限。关闭历史索引后，即时屏幕理解仍可能向所选模型服务发送截图。若要让画面留在本机，请配置本地模型。
+
+Screen understanding sends screenshots to the configured model provider even when searchable history is off. For local processing, use a local model. See [Privacy](PRIVACY.md), [local deployment](lib/personalization/README.md) and [desktop development](desktop/README.md). The [v2 export and import API](lib/proactive_tutor/proactive_tutor/data_transfer.py) supports preview, merge and overwrite operations.
+
+## Credits and license
+
+Coco Glance is an independent adaptation of [Coco](https://github.com/collaborative-agents/coco). Thanks to Long Lin for the avatar design. The overlay adapts label and arrow geometry from [MiniSkydive](desktop/assets/licenses/MiniSkydive.txt). The repository is licensed under [Apache 2.0](LICENSE).
+
+[Original research blog](https://nvlabs.github.io/deep-personalization/) · [Paper](https://arxiv.org/abs/2611.13457) · [On-device engine](https://github.com/mit-han-lab/cti-engine) · [Data](https://huggingface.co/collaborative-agents) · [GUM](https://github.com/GeneralUserModels/gum)
+
 
 ## Citation
 

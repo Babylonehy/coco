@@ -12,10 +12,11 @@ import type {
   SpatialTarget,
 } from '../shared/suggestion-overlay';
 
-export const DEFAULT_OVERLAY_CARD_WIDTH = 340;
+export const DEFAULT_OVERLAY_CARD_WIDTH = 400;
 export const DEFAULT_OVERLAY_CARD_HEIGHT = 188;
 export const DEFAULT_OVERLAY_MARGIN = 16;
-export const DEFAULT_OVERLAY_GAP = 28;
+// Leave room for adjacent lines that extend past the marked text.
+export const DEFAULT_OVERLAY_GAP = 128;
 
 export interface OverlayLayoutOptions {
   margin?: number;
@@ -41,7 +42,10 @@ function isValidRect(
       isFiniteNumber(rect.width) &&
       isFiniteNumber(rect.height) &&
       rect.width > 0 &&
-      rect.height > 0,
+      rect.height > 0 &&
+      (inferRectSpace(rect) !== 'normalized' ||
+        (rect.x >= 0 && rect.y >= 0 &&
+         rect.x + rect.width <= 1 && rect.y + rect.height <= 1)),
   );
 }
 
@@ -49,7 +53,9 @@ function isValidAnchor(
   anchor: OverlayAnchor | null | undefined,
 ): anchor is OverlayAnchor {
   return Boolean(
-    anchor && isFiniteNumber(anchor.x) && isFiniteNumber(anchor.y),
+    anchor && isFiniteNumber(anchor.x) && isFiniteNumber(anchor.y) &&
+      (inferAnchorSpace(anchor) !== 'normalized' ||
+        (anchor.x >= 0 && anchor.x <= 1 && anchor.y >= 0 && anchor.y <= 1)),
   );
 }
 
@@ -272,86 +278,43 @@ function mapAnchorToLocal(
   };
 }
 
+// Adapted from MiG-NJU/MiniSkydive's SkydiveScreenLabelLayer.leader (Apache-2.0).
+// Use the nearest target edge rather than drawing over the referenced control.
 function buildConnector(
   side: Exclude<OverlayPlacementSide, 'fallback'>,
-  focusBox: RectBox,
-  anchorPoint: Point2D,
+  focus: RectBox,
+  anchor: Point2D,
   card: RectBox,
-): OverlayConnector {
-  if (side === 'right') {
-    const from: Point2D = {
-      x: Math.round(focusBox.x + focusBox.width),
-      y: Math.round(
-        clamp(anchorPoint.y, focusBox.y, focusBox.y + focusBox.height),
-      ),
+): OverlayConnector | null {
+  const minShaft = 18;
+  if (side === 'right' || side === 'left') {
+    const sign = side === 'right' ? -1 : 1;
+    const from = {
+      x: side === 'right' ? focus.x + focus.width : focus.x,
+      y: clamp(anchor.y, focus.y, focus.y + focus.height),
     };
-    const to: Point2D = {
-      x: Math.round(card.x),
-      y: Math.round(clamp(from.y, card.y + 18, card.y + card.height - 18)),
+    const to = {
+      x: side === 'right' ? card.x - 6 : card.x + card.width + 6,
+      y: card.y + card.height / 2,
     };
-    const midX = Math.round((from.x + to.x) / 2);
-    return {
-      from,
-      elbow: from.y === to.y ? undefined : { x: midX, y: from.y },
-      to,
-    };
+    const distance = (from.x - to.x) * sign;
+    if (distance < minShaft) return null;
+    const inset = Math.min(36, distance * 0.4);
+    const elbow = { x: to.x + sign * inset, y: to.y };
+    return { from, elbow, to };
   }
 
-  if (side === 'left') {
-    const from: Point2D = {
-      x: Math.round(focusBox.x),
-      y: Math.round(
-        clamp(anchorPoint.y, focusBox.y, focusBox.y + focusBox.height),
-      ),
-    };
-    const to: Point2D = {
-      x: Math.round(card.x + card.width),
-      y: Math.round(clamp(from.y, card.y + 18, card.y + card.height - 18)),
-    };
-    const midX = Math.round((from.x + to.x) / 2);
-    return {
-      from,
-      elbow: from.y === to.y ? undefined : { x: midX, y: from.y },
-      to,
-    };
-  }
-
-  if (side === 'bottom') {
-    const from: Point2D = {
-      x: Math.round(
-        clamp(anchorPoint.x, focusBox.x, focusBox.x + focusBox.width),
-      ),
-      y: Math.round(focusBox.y + focusBox.height),
-    };
-    const to: Point2D = {
-      x: Math.round(clamp(from.x, card.x + 24, card.x + card.width - 24)),
-      y: Math.round(card.y),
-    };
-    const midY = Math.round((from.y + to.y) / 2);
-    return {
-      from,
-      elbow: from.x === to.x ? undefined : { x: from.x, y: midY },
-      to,
-    };
-  }
-
-  // top
-  const from: Point2D = {
-    x: Math.round(
-      clamp(anchorPoint.x, focusBox.x, focusBox.x + focusBox.width),
-    ),
-    y: Math.round(focusBox.y),
+  const from = {
+    x: clamp(anchor.x, focus.x, focus.x + focus.width),
+    y: side === 'bottom' ? focus.y + focus.height : focus.y,
   };
-  const to: Point2D = {
-    x: Math.round(clamp(from.x, card.x + 24, card.x + card.width - 24)),
-    y: Math.round(card.y + card.height),
+  const corner = Math.min(card.height, card.width) / 2;
+  const to = {
+    x: clamp(from.x, card.x + corner, card.x + card.width - corner),
+    y: side === 'bottom' ? card.y : card.y + card.height,
   };
-  const midY = Math.round((from.y + to.y) / 2);
-  return {
-    from,
-    elbow: from.x === to.x ? undefined : { x: from.x, y: midY },
-    to,
-  };
+  const distance = side === 'bottom' ? to.y - from.y : from.y - to.y;
+  return distance >= minShaft ? { from, to } : null;
 }
 
 /**
@@ -554,10 +517,11 @@ export function computeOverlayLayout(
     height: cardHeight,
   };
 
+  const point = anchor ?? { x: focusCenterX, y: focusCenterY };
   const connector = buildConnector(
     chosen.side,
-    focusBox,
-    anchor ?? { x: focusCenterX, y: focusCenterY },
+    targetRect ?? { ...point, width: 0, height: 0 },
+    point,
     card,
   );
 

@@ -12,6 +12,50 @@ import {
   type SuggestionOverlayRenderState,
 } from '../../shared/suggestion-overlay';
 
+function TargetArrow({ connector }: { connector: OverlayConnector }) {
+  // The connector stores the target first. Draw towards it so the tip points there.
+  const { from: tip, elbow, to: start } = connector;
+  const points = elbow ? [start, elbow, tip] : [start, tip];
+  const x = Math.min(start.x, tip.x) - 12;
+  const y = Math.min(start.y, tip.y) - 12;
+  const width = Math.abs(start.x - tip.x) + 24;
+  const height = Math.abs(start.y - tip.y) + 24;
+  return (
+    <svg
+      className="suggestion-overlay-arrow"
+      data-testid="overlay-connector"
+      aria-hidden="true"
+      style={{ left: x, top: y }}
+      width={width}
+      height={height}
+      viewBox={`${x} ${y} ${width} ${height}`}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.25"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <defs>
+        <marker
+          id="suggestion-arrow-tip"
+          refX="12"
+          refY="8"
+          markerWidth="16"
+          markerHeight="16"
+          markerUnits="userSpaceOnUse"
+          orient="auto"
+        >
+          <path d="M 2 2 L 12 8 L 2 14" />
+        </marker>
+      </defs>
+      <polyline
+        points={points.map((p) => `${p.x},${p.y}`).join(' ')}
+        markerEnd="url(#suggestion-arrow-tip)"
+      />
+    </svg>
+  );
+}
+
 function CopyIcon({ copied }: { copied: boolean }) {
   if (copied) {
     return (
@@ -48,19 +92,10 @@ function CopyIcon({ copied }: { copied: boolean }) {
   );
 }
 
-function connectorPath(connector: OverlayConnector): string {
-  if (connector.elbow) {
-    return `M ${connector.from.x} ${connector.from.y} L ${connector.elbow.x} ${connector.elbow.y} L ${connector.to.x} ${connector.to.y}`;
-  }
-  return `M ${connector.from.x} ${connector.from.y} L ${connector.to.x} ${connector.to.y}`;
-}
-
 export interface SuggestionOverlayCanvasProps {
   payload: SuggestionOverlayPayload;
   layout: ComputedOverlayLayout;
-  rating: Rating | null;
   copied: boolean;
-  feedbackNote?: string | null;
   onCopy: () => void;
   onRate: (rating: Rating) => void;
   onDismiss: () => void;
@@ -72,12 +107,10 @@ export interface SuggestionOverlayCanvasProps {
 export function SuggestionOverlayCanvas({
   payload,
   layout,
-  rating,
   copied,
   onCopy,
   onRate,
   onDismiss,
-  feedbackNote = null,
   onChatAbout = undefined,
   onInteractiveChange = undefined,
   onCardResize = undefined,
@@ -100,7 +133,10 @@ export function SuggestionOverlayCanvas({
   }, [onCardResize, payload.id, payload.message]);
 
   const copyText = resolveOverlayCopyText(payload);
-  const pathD = layout.connector ? connectorPath(layout.connector) : null;
+  // macOS can constrain the panel below the menu bar. Align the drawing to
+  // display-local coordinates even when the panel origin has moved.
+  const dx = layout.windowBounds.x - window.screenX;
+  const dy = layout.windowBounds.y - window.screenY;
 
   return (
     <div
@@ -108,70 +144,15 @@ export function SuggestionOverlayCanvas({
       data-testid="suggestion-overlay-root"
       data-placement={layout.placement}
       data-fallback={layout.isFallback ? 'true' : 'false'}
+      data-light-background={payload.lightBackground ? 'true' : 'false'}
+      style={{ transform: `translate(${dx}px, ${dy}px)` }}
     >
-      <svg
-        className="suggestion-overlay-svg"
-        data-testid="suggestion-overlay-svg"
-        viewBox={`0 0 ${layout.windowBounds.width} ${layout.windowBounds.height}`}
-        aria-hidden="true"
-      >
-        {layout.targetRect && (
-          <g data-testid="overlay-target-highlight">
-            <rect
-              className="suggestion-overlay-target-halo"
-              x={layout.targetRect.x - 2}
-              y={layout.targetRect.y - 2}
-              width={layout.targetRect.width + 4}
-              height={layout.targetRect.height + 4}
-              rx={10}
-              ry={10}
-            />
-            <rect
-              className="suggestion-overlay-target-box"
-              x={layout.targetRect.x}
-              y={layout.targetRect.y}
-              width={layout.targetRect.width}
-              height={layout.targetRect.height}
-              rx={8}
-              ry={8}
-            />
-          </g>
-        )}
-
-        {layout.anchor && !layout.targetRect && (
-          <g data-testid="overlay-target-anchor">
-            <circle
-              className="suggestion-overlay-anchor-ring"
-              cx={layout.anchor.x}
-              cy={layout.anchor.y}
-              r={12}
-            />
-            <circle
-              className="suggestion-overlay-anchor-dot"
-              cx={layout.anchor.x}
-              cy={layout.anchor.y}
-              r={4.5}
-            />
-          </g>
-        )}
-
-        {layout.connector && pathD && (
-          <g data-testid="overlay-connector">
-            <path className="suggestion-overlay-connector-shadow" d={pathD} />
-            <path className="suggestion-overlay-connector" d={pathD} />
-            <circle
-              className="suggestion-overlay-connector-tip"
-              cx={layout.connector.from.x}
-              cy={layout.connector.from.y}
-              r={3.5}
-            />
-          </g>
-        )}
-      </svg>
-
+      {!layout.isFallback && layout.connector && (
+        <TargetArrow connector={layout.connector} />
+      )}
       <div
         ref={cardRef}
-        className="suggestion-overlay-card"
+        className="suggestion-overlay-card floating-suggestion"
         data-testid="suggestion-overlay-card"
         role="dialog"
         aria-label={payload.title || 'Coco suggestion'}
@@ -184,12 +165,9 @@ export function SuggestionOverlayCanvas({
         onMouseLeave={() => onInteractiveChange?.(false)}
       >
         <div className="suggestion-overlay-header">
-          <div className="suggestion-overlay-title-wrap">
-            <span className="suggestion-overlay-brand-dot" aria-hidden="true" />
-            <h2 className="suggestion-overlay-title">
-              {payload.title || 'Coco suggestion'}
-            </h2>
-          </div>
+          <h2 className="suggestion-overlay-title">
+            {payload.title || 'Coco suggestion'}
+          </h2>
           <button
             type="button"
             className="suggestion-overlay-dismiss"
@@ -202,7 +180,11 @@ export function SuggestionOverlayCanvas({
         </div>
 
         <div className="suggestion-overlay-body">
-          <Markdown remarkPlugins={[remarkGfm]} skipHtml>
+          <Markdown
+            remarkPlugins={[remarkGfm]}
+            skipHtml
+            disallowedElements={['hr', 'input', 'img']}
+          >
             {payload.message}
           </Markdown>
         </div>
@@ -235,17 +217,8 @@ export function SuggestionOverlayCanvas({
           </div>
 
           <div className="suggestion-overlay-feedback-wrap">
-            {feedbackNote && (
-              <span
-                className="suggestion-overlay-status-pill"
-                role="status"
-                aria-live="polite"
-              >
-                {feedbackNote}
-              </span>
-            )}
             <RatingButtons
-              value={rating}
+              value={null}
               onRate={onRate}
               labels={{ up: 'Good suggestion', down: 'Not helpful' }}
               className="coco-rating--compact"
@@ -258,7 +231,6 @@ export function SuggestionOverlayCanvas({
 }
 
 SuggestionOverlayCanvas.defaultProps = {
-  feedbackNote: null,
   onChatAbout: undefined,
   onInteractiveChange: undefined,
   onCardResize: undefined,
@@ -266,12 +238,9 @@ SuggestionOverlayCanvas.defaultProps = {
 
 export default function SuggestionOverlayView() {
   const [state, setState] = useState<SuggestionOverlayRenderState | null>(null);
-  const [rating, setRating] = useState<Rating | null>(null);
   const [copied, setCopied] = useState(false);
-  const [feedbackNote, setFeedbackNote] = useState<string | null>(null);
   const shownAtRef = useRef<number>(Date.now());
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     const ipc = window.electron?.ipcRenderer;
@@ -280,9 +249,7 @@ export default function SuggestionOverlayView() {
       if (!next?.payload || !next?.layout) return;
       shownAtRef.current = Date.now();
       setState(next);
-      setRating(null);
       setCopied(false);
-      setFeedbackNote(null);
       ipc.sendMessage('suggestion-overlay-pointer', { interactive: false });
     });
 
@@ -301,7 +268,6 @@ export default function SuggestionOverlayView() {
       if (typeof removeShow === 'function') removeShow();
       if (typeof removeLayout === 'function') removeLayout();
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
-      if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current);
     };
   }, []);
 
@@ -361,38 +327,34 @@ export default function SuggestionOverlayView() {
     }
   };
 
+  const closeOverlay = () => {
+    ipc?.sendMessage('suggestion-overlay-pointer', { interactive: false });
+    ipc?.sendMessage('suggestion-overlay-dismiss', { id: payload.id });
+    setState(null);
+  };
+
   const handleRate = (nextRating: Rating) => {
-    if (rating === nextRating) return;
-    const previousRating = rating;
-    setRating(nextRating);
-    const ratedAt = Math.floor(Date.now() / 1000);
-    const copyText = resolveOverlayCopyText(payload);
-
-    if (payload.observationId) {
-      ipc?.sendMessage('activity-support-rated', {
-        observationId: payload.observationId,
-        rating: nextRating,
-        ratedAt,
-      });
-    }
-
     ipc?.sendMessage('training-feedback', {
       kind: nextRating === 'up' ? 'thumbs_up' : 'thumbs_down',
-      previous_kind: previousRating ? `thumbs_${previousRating}` : null,
+      previous_kind: null,
       surface: 'overlay',
       observation_id: payload.observationId ?? null,
       status: payload.status,
       latency_s: (Date.now() - shownAtRef.current) / 1000,
-      text: copyText || null,
+      text: resolveOverlayCopyText(payload) || null,
     });
-
-    setFeedbackNote(previousRating ? 'Updated' : 'Thanks');
-    if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current);
-    feedbackTimerRef.current = setTimeout(() => setFeedbackNote(null), 2200);
+    if (payload.observationId) {
+      ipc?.sendMessage('activity-support-rated', {
+        observationId: payload.observationId,
+        rating: nextRating,
+        ratedAt: Math.floor(Date.now() / 1000),
+        surface: 'overlay',
+      });
+    }
+    closeOverlay();
   };
 
   const handleDismiss = () => {
-    ipc?.sendMessage('suggestion-overlay-pointer', { interactive: false });
     if (payload.observationId) {
       ipc?.sendMessage('training-feedback', {
         kind: 'dismiss',
@@ -402,8 +364,7 @@ export default function SuggestionOverlayView() {
         text: payload.rawObservation ?? null,
       });
     }
-    ipc?.sendMessage('suggestion-overlay-dismiss');
-    setState(null);
+    closeOverlay();
   };
 
   const handleChatAbout = payload.suggestion
@@ -423,9 +384,7 @@ export default function SuggestionOverlayView() {
     <SuggestionOverlayCanvas
       payload={payload}
       layout={layout}
-      rating={rating}
       copied={copied}
-      feedbackNote={feedbackNote}
       onCopy={() => {
         handleCopy().catch(() => {});
       }}

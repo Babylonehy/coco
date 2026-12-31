@@ -90,6 +90,7 @@ export interface DesktopAppUpdaterDependencies {
   updater: Updater;
   logger: UpdateLogger;
   isPackaged: boolean;
+  localBuild?: boolean;
   platform: typeof process.platform;
   currentVersion: () => string;
   requestRestartAndInstall: () => void;
@@ -142,7 +143,7 @@ export class DesktopAppUpdater {
     this.supported =
       (dependencies.platform === 'darwin' ||
         dependencies.platform === 'win32') &&
-      dependencies.isPackaged;
+      dependencies.isPackaged && !dependencies.localBuild;
     this.currentVersion = dependencies.currentVersion;
     this.requestRestartAndInstall = dependencies.requestRestartAndInstall;
     this.showMessageBox =

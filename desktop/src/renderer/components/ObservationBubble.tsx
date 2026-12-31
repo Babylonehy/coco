@@ -83,6 +83,7 @@ export default function ObservationBubble({
   bubble,
   onHelpMe,
   onDismiss,
+  onRated,
   onViewConversation,
   onChatAboutSuggestion,
   onRunSuggestion,
@@ -92,6 +93,7 @@ export default function ObservationBubble({
   bubble: BubbleState | null;
   onHelpMe?: () => void;
   onDismiss?: () => void;
+  onRated?: () => void;
   onViewConversation?: () => void;
   onChatAboutSuggestion?: () => void;
   onRunSuggestion?: () => void;
@@ -102,12 +104,6 @@ export default function ObservationBubble({
   // Local clicked state: shows "Opening…" immediately after the user taps the
   // button so there is visible confirmation while the suggestion is fetched.
   const [helpClicked, setHelpClicked] = useState(false);
-  // Transient confirmation shown after Copy / Approve.
-  const [toast, setToast] = useState<string | null>(null);
-  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // Current rating for the revealed suggestion. The opposite thumb remains
-  // available so an accidental rating can be corrected.
-  const [rated, setRated] = useState<'up' | 'down' | null>(null);
   const [suggestionPage, setSuggestionPage] = useState<0 | 1>(0);
   // The "?" explanation opens inside the card: the bubble window is sized to
   // the card, so anything drawn outside it would be clipped.
@@ -121,8 +117,6 @@ export default function ObservationBubble({
   // permanently stuck in the "Opening…" / disabled state.
   useEffect(() => {
     setHelpClicked(false);
-    setToast(null);
-    setRated(null);
     setHelpTipOpen(false);
   }, [bubble?.status, bubble?.phrase]);
 
@@ -132,19 +126,6 @@ export default function ObservationBubble({
       setSuggestionPage(0);
     }
   }, [bubble?.suggestion]);
-
-  useEffect(
-    () => () => {
-      if (toastTimer.current) clearTimeout(toastTimer.current);
-    },
-    [],
-  );
-
-  const showToast = (msg: string) => {
-    setToast(msg);
-    if (toastTimer.current) clearTimeout(toastTimer.current);
-    toastTimer.current = setTimeout(() => setToast(null), 2500);
-  };
 
   if (!bubble) return null;
   const {
@@ -156,6 +137,7 @@ export default function ObservationBubble({
     suggestion,
   } = bubble;
   const isTier3 = !!tutorMessage;
+  const floating = suggestion || showHelpButton || isTier3 || bubble.invite;
   const isFrameworkPager =
     suggestion != null && bubble.scenario === 'ai_upskilling';
   const isFrameworkOverview = isFrameworkPager && suggestionPage === 0;
@@ -184,12 +166,10 @@ export default function ObservationBubble({
   // Rate the revealed suggestion. Logged into feedback.jsonl via the sensing
   // server so it joins observations by observation_id.
   const rate = (dir: 'up' | 'down') => {
-    if (rated === dir || !suggestion) return;
-    const previousRating = rated;
-    setRated(dir);
+    if (!suggestion) return;
     window.electron?.ipcRenderer.sendMessage('training-feedback', {
       kind: dir === 'up' ? 'thumbs_up' : 'thumbs_down',
-      previous_kind: previousRating ? `thumbs_${previousRating}` : null,
+      previous_kind: null,
       surface: 'bubble',
       observation_id: bubble?.observationId ?? null,
       status,
@@ -199,15 +179,16 @@ export default function ObservationBubble({
     window.electron?.ipcRenderer.sendMessage('activity-support-rated', {
       observationId: bubble?.observationId ?? null,
       rating: dir,
+      surface: 'bubble',
       ratedAt: Math.floor(Date.now() / 1000),
     });
-    showToast(previousRating ? 'Feedback updated' : 'Thanks for the feedback');
+    onRated?.();
   };
 
   const ratingButtons =
     suggestion && !isFrameworkOverview ? (
       <RatingButtons
-        value={rated}
+        value={null}
         onRate={rate}
         labels={{ up: 'Good suggestion', down: 'Not helpful' }}
         className="coco-rating--compact"
@@ -216,7 +197,7 @@ export default function ObservationBubble({
 
   return (
     <div
-      className={`observation-bubble status-${status}${fadingOut ? ' is-leaving' : ''}${isTier3 ? ' is-tier3' : ''}${suggestion ? ' has-suggestion' : ''}${isFrameworkOverview ? ' is-framework-overview' : ''}`}
+      className={`observation-bubble status-${status}${fadingOut ? ' is-leaving' : ''}${isTier3 ? ' is-tier3' : ''}${suggestion ? ' has-suggestion' : ''}${isFrameworkOverview ? ' is-framework-overview' : ''}${floating ? ' floating-suggestion' : ''}`}
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
     >
@@ -336,7 +317,6 @@ export default function ObservationBubble({
         </div>
       )}
 
-      {/* Rate the suggestion; the opposite choice stays editable. */}
       {ratingButtons && !isFrameworkPager && (
         <div className="bubble-feedback-row">{ratingButtons}</div>
       )}
@@ -392,7 +372,6 @@ export default function ObservationBubble({
         </button>
       )}
 
-      {toast && <div className="observation-bubble-toast">{toast}</div>}
 
       <span className="observation-bubble-tail" aria-hidden />
     </div>

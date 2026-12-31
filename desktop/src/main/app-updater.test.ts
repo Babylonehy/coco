@@ -50,6 +50,27 @@ const logger = () => ({
 describe('DesktopAppUpdater', () => {
   afterEach(() => jest.useRealTimers());
 
+  it('keeps the upstream installer out of locally signed Fixed builds', async () => {
+    jest.useFakeTimers();
+    const updater = new FakeUpdater();
+    const manager = new DesktopAppUpdater({
+      updater: updater as any,
+      logger: logger(),
+      isPackaged: true,
+      localBuild: true,
+      platform: 'darwin',
+      currentVersion: () => '0.2.1',
+      requestRestartAndInstall: jest.fn(),
+    });
+    manager.start();
+    await manager.checkForUpdates(true);
+    jest.advanceTimersByTime(7 * 60 * 60 * 1000);
+    expect(manager.isSupported()).toBe(false);
+    expect(updater.checkForUpdates).not.toHaveBeenCalled();
+    expect(updater.autoInstallOnAppQuit).toBe(false);
+    expect(updater.listenerCount('update-downloaded')).toBe(0);
+  });
+
   it('does not enable updates on unsupported desktop platforms', () => {
     const updater = new FakeUpdater();
     const manager = new DesktopAppUpdater({

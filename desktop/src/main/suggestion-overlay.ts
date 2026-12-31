@@ -1,6 +1,8 @@
-import { BrowserWindow, clipboard, screen } from 'electron';
+import { BrowserWindow, clipboard, nativeImage, screen } from 'electron';
 import type { Display, IpcMain } from 'electron';
 import { randomUUID } from 'crypto';
+import fs from 'fs';
+import path from 'path';
 import log from 'electron-log';
 import { resolveHtmlPath } from './util';
 import configureFullscreenCompanionWindow, {
@@ -33,6 +35,38 @@ function toDisplayInfo(display: Display): DisplayInfo {
     workArea: { ...display.workArea },
     scaleFactor: display.scaleFactor || 1,
   };
+}
+
+// Use the existing observation only. Do not capture again or send its path
+// or pixels to the overlay. Expired observations keep the default ink.
+function hasLightBackground(file: string, layout: ComputedOverlayLayout) {
+  const records = process.env.COCO_RECORDS_DIR;
+  if (!records || path.dirname(file) !== path.resolve(records, 'screenshots') ||
+      !/\.(jpg|png)$/i.test(file) || !fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) {
+    return undefined;
+  }
+  const image = nativeImage.createFromPath(file);
+  if (image.isEmpty()) return undefined;
+  const { card, windowBounds } = layout;
+  const w = 48;
+  const h = 32;
+  const pixels = image.resize({ width: w, height: h, quality: 'good' }).toBitmap();
+  let light = 0;
+  let count = 0;
+  for (let y = 0; y < h; y += 1) {
+    const py = ((y + 0.5) * windowBounds.height) / h;
+    if (py < card.y || py >= card.y + card.height) continue;
+    for (let x = 0; x < w; x += 1) {
+      const px = ((x + 0.5) * windowBounds.width) / w;
+      if (px < card.x || px >= card.x + card.width) continue;
+      const i = (y * w + x) * 4;
+      // Electron's native bitmap on macOS and Windows is BGRA.
+      const luma = 0.21 * pixels[i + 2] + 0.72 * pixels[i + 1] + 0.07 * pixels[i];
+      if (luma > 128) light += 1;
+      count += 1;
+    }
+  }
+  return light > count / 2;
 }
 
 export default function createSuggestionOverlay(deps: SuggestionOverlayDeps) {
@@ -86,6 +120,7 @@ export default function createSuggestionOverlay(deps: SuggestionOverlayDeps) {
       width,
       height,
       transparent: true,
+      backgroundColor: '#00000000',
       frame: false,
       alwaysOnTop: true,
       hasShadow: false,
@@ -147,6 +182,7 @@ export default function createSuggestionOverlay(deps: SuggestionOverlayDeps) {
 
   const showOverlay = (
     rawPayload: Omit<SuggestionOverlayPayload, 'id'> & { id?: string },
+    observationImage?: string,
   ): ComputedOverlayLayout => {
     const payload: SuggestionOverlayPayload = {
       ...rawPayload,
@@ -158,7 +194,17 @@ export default function createSuggestionOverlay(deps: SuggestionOverlayDeps) {
     };
 
     const { all, primary } = readDisplays();
+    // Normalized coordinates are relative to the captured monitor. Sensing
+    // embeds its CoreGraphics display ID in the screenshot filename.
+    const displayId = observationImage?.match(/_monitor-display_id-(\d+)_/)?.[1];
+    const display = displayId && all.find((d) => String(d.id) === displayId);
+    if (display && payload.target && !payload.target.display_bounds) {
+      payload.target = { ...payload.target, display_bounds: display.bounds };
+    }
     const layout = computeOverlayLayout(payload.target, all, primary, cardSize);
+    if (observationImage && layout.connector) {
+      payload.lightBackground = hasLightBackground(observationImage, layout);
+    }
 
     const reusing = Boolean(overlayWindow && !overlayWindow.isDestroyed());
     activePayload = payload;
@@ -253,7 +299,8 @@ export default function createSuggestionOverlay(deps: SuggestionOverlayDeps) {
   });
 
   deps.ipc.removeAllListeners('suggestion-overlay-dismiss');
-  deps.ipc.on('suggestion-overlay-dismiss', (event) => {
+  deps.ipc.on('suggestion-overlay-dismiss', (event, target?: { id?: string }) => {
+    if (target?.id && target.id !== activePayload?.id) return;
     if (
       overlayWindow &&
       !overlayWindow.isDestroyed() &&
@@ -283,6 +330,9 @@ export default function createSuggestionOverlay(deps: SuggestionOverlayDeps) {
   return {
     showOverlay,
     dismissOverlay,
+    dismissForObservation: (id: string) => {
+      if (id && activePayload?.observationId === id) dismissOverlay();
+    },
     isVisible: () =>
       Boolean(overlayWindow && !overlayWindow.isDestroyed() && activePayload),
     isInteractive: () => isInteractive,

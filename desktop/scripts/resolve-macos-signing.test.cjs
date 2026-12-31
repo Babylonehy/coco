@@ -4,6 +4,7 @@ const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { sign } = require('./sign-macos-adhoc.cjs');
 const {
   MACOS_SIGNING_SECRETS,
   resolveMacosSigning,
@@ -18,6 +19,48 @@ function fullSecrets() {
     APPLE_API_ISSUER: '12345678-1234-1234-1234-123456789abc',
   };
 }
+
+test('ad-hoc signing seals helpers and services before the outer bundle', {
+  skip: process.platform !== 'darwin',
+}, (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'coco-sign-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const app = path.join(dir, 'Coco Test.app');
+  const id = 'local.coco.sign-test';
+  const executable = path.join(dir, 'fixture');
+  execFileSync('/usr/bin/clang', ['-x', 'c', '-', '-o', executable], {
+    input: 'int main(void) { return 0; }',
+  });
+  const bundle = (root, identifier) => {
+    const contents = path.join(root, 'Contents');
+    fs.mkdirSync(path.join(contents, 'MacOS'), { recursive: true });
+    fs.copyFileSync(executable, path.join(contents, 'MacOS', 'fixture'));
+    fs.writeFileSync(path.join(contents, 'Info.plist'), `<plist version="1.0"><dict>
+      <key>CFBundleIdentifier</key><string>${identifier}</string>
+      <key>CFBundlePackageType</key><string>APPL</string>
+      <key>CFBundleExecutable</key><string>fixture</string>
+    </dict></plist>`);
+  };
+  const helper = path.join(app, 'Contents', 'Frameworks', 'Coco Helper.app');
+  bundle(app, id);
+  bundle(helper, `${id}.helper`);
+  const services = path.join(app, 'Contents', 'Resources', 'service-dist', 'coco-services');
+  fs.mkdirSync(services, { recursive: true });
+  for (const name of ['sensing-server', 'tutor-server', 'personalization-worker',
+    'wake-word-worker', 'screen-history-worker', 'screen-capture-worker']) {
+    fs.copyFileSync(executable, path.join(services, name));
+  }
+  sign({ app, platform: 'darwin' }, { appInfo: { id } });
+  const verify = (target, identifier) => execFileSync('/usr/bin/codesign',
+    ['--verify', '--deep', '--strict', '-R', `=identifier "${identifier}"`, target],
+    { stdio: 'pipe' });
+  verify(app, id);
+  verify(helper, `${id}.helper`);
+  const worker = path.join(services, 'screen-history-worker');
+  verify(worker, `${id}.screen-history-worker`);
+  fs.appendFileSync(worker, 'changed');
+  assert.throws(() => verify(app, id));
+});
 
 test('resolveMacosSigning enables signing when all 5 secrets are present', () => {
   const result = resolveMacosSigning(fullSecrets());
@@ -36,7 +79,7 @@ test('resolveMacosSigning disables signing and lists all 5 secrets when none are
   for (const name of MACOS_SIGNING_SECRETS) {
     assert.match(result.warningMessage, new RegExp(name));
   }
-  assert.match(result.warningMessage, /unsigned macOS installers/i);
+  assert.match(result.warningMessage, /ad-hoc signing without Apple notarization/i);
 });
 
 test('resolveMacosSigning disables signing when only a subset of secrets or whitespace values are set', () => {
@@ -94,7 +137,7 @@ test('resolve-macos-signing.cjs CLI writes GITHUB_OUTPUT and emits warning when 
   assert.match(signedStdout, /signed and notarized/i);
 });
 
-test('_package-platform.yml and release.yml wire up optional macOS signing and unsigned fallback', () => {
+test('CI requires verification for the ad-hoc fallback and preserves notarized releases', () => {
   const repoRoot = path.resolve(__dirname, '../..');
   const packagePlatformYml = fs.readFileSync(
     path.join(repoRoot, '.github/workflows/_package-platform.yml'),
@@ -119,8 +162,8 @@ test('_package-platform.yml and release.yml wire up optional macOS signing and u
     /steps\.macos_signing\.outputs\.signing_enabled != 'true'/,
   );
   assert.match(packagePlatformYml, /CSC_IDENTITY_AUTO_DISCOVERY:\s*"false"/);
-  assert.match(packagePlatformYml, /-c\.mac\.identity=null/);
-  assert.match(packagePlatformYml, /-c\.mac\.forceCodeSigning=false/);
+  assert.match(packagePlatformYml, /-c\.mac\.sign=\.\/scripts\/sign-macos-adhoc\.cjs/);
+  assert.doesNotMatch(packagePlatformYml, /-c\.mac\.(identity=null|forceCodeSigning=false)/);
   assert.match(packagePlatformYml, /-c\.mac\.notarize=false/);
   assert.doesNotMatch(
     packagePlatformYml,

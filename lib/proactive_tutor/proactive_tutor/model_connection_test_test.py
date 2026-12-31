@@ -16,7 +16,7 @@ def test_connection_uses_tiny_multimodal_request(monkeypatch) -> None:
     monkeypatch.setattr(model_connection_test, "chat_completion", fake_chat_completion)
 
     assert model_connection_test.test_connection("gemini/test-model", True) == "OK"
-    assert captured["max_tokens"] == 8
+    assert captured["max_tokens"] == 64
     assert captured["temperature"] is None
     content = captured["messages"][0]["content"]
     assert content[0] == {"type": "text", "text": "Reply only OK."}
@@ -29,6 +29,7 @@ def test_tutor_connection_test_is_text_only(monkeypatch) -> None:
 
     def fake_chat_completion(messages, **kwargs):
         captured["messages"] = messages
+        captured.update(kwargs)
         return (
             LiteLLMMessage(role="assistant", content=[TextContent(text="OK")]),
             {},
@@ -37,6 +38,7 @@ def test_tutor_connection_test_is_text_only(monkeypatch) -> None:
     monkeypatch.setattr(model_connection_test, "chat_completion", fake_chat_completion)
 
     model_connection_test.test_connection("anthropic/test-model", False)
+    assert captured["max_tokens"] == 64
     assert captured["messages"][0]["content"] == [
         {"type": "text", "text": "Reply only OK."}
     ]

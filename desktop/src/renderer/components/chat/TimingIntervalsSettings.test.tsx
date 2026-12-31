@@ -106,7 +106,7 @@ describe('TimingIntervalsSettings', () => {
     await waitFor(() => expect(frameInput).not.toBeDisabled());
 
     fireEvent.change(frameInput, { target: { value: '350' } });
-    fireEvent.change(observerInput, { target: { value: '30' } });
+    fireEvent.change(observerInput, { target: { value: '1' } });
 
     const saveButton = screen.getByRole('button', { name: 'Save intervals' });
     expect(saveButton).toBeEnabled();
@@ -116,7 +116,7 @@ describe('TimingIntervalsSettings', () => {
       expect(invoke).toHaveBeenCalledWith('update-timing-intervals', {
         ...DEFAULT_TIMING_INTERVALS,
         capture_frame_interval_ms: 350,
-        observer_interval_seconds: 30,
+        observer_interval_seconds: 1,
       }),
     );
     expect(await screen.findByRole('status')).toHaveTextContent(

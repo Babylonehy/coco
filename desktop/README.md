@@ -182,10 +182,21 @@ Signed and notarized macOS releases use the GitHub secrets `MAC_CERT`,
 `APPLE_API_ISSUER`. When all 5 secrets are configured, the workflow signs,
 notarizes, staples, and verifies (`codesign`/`spctl`/`stapler`) the app before
 building installers. When any or all of those secrets are absent, the workflow
-emits a warning and automatically falls back to building unsigned `.dmg` and
-`.zip` installers so macOS releases can still be packaged and downloaded. On
-macOS, Gatekeeper may warn on first launch of an unsigned build — open it via
-right-click → **Open** (or clear quarantine with `xattr -cr /Applications/coco.app`).
+emits a warning and signs the bundled services, frameworks, helpers and app
+locally before building the installers. A failed verification stops the build.
+Ad-hoc signatures provide no Apple developer identity or notarization.
+Gatekeeper may still block downloaded copies, and macOS may ask for permissions
+again after a rebuild.
+
+To use this fallback locally after building services and the desktop bundles,
+run the following from `desktop/`.
+
+```bash
+CSC_IDENTITY_AUTO_DISCOVERY=false uv run --no-project npx electron-builder build \
+  --publish never --arm64 --dir -c.mac.sign=./scripts/sign-macos-adhoc.cjs \
+  -c.mac.notarize=false
+```
+
 macOS Apple Silicon builds target `macos-15` and automatically fall back to
 `macos-14` if `macos-15` fails to acquire a hosted runner before the job starts.
 Signing and notarization checkpoints allow failed jobs to resume within the same
@@ -198,12 +209,70 @@ update file's checksum before publication. Packaged apps check GitHub Releases
 for updates. Running the workflow publishes a public release; local
 `npm run package` builds installers without publishing.
 
+### Updating the local coco Fixed build on Apple silicon
+
+The local build retains the name `coco Fixed.app`. It lives next to the
+repository directory, at `../../coco Fixed.app` relative to `desktop/`.
+Run all commands below from `desktop/` after completing the
+[source setup](../README.md#从源码启动).
+
+**First install.** Build the services, create the dedicated signing identity
+once and package a candidate. Set a new password in the system dialog.
+The version below matches the local fork's v0.2.1 baseline.
+
+```sh
+uv run --no-project npm run build:services
+uv run --no-project /bin/bash scripts/create-fixed-signer.sh
+COCO_FIXED_VERSION=0.2.1 uv run --no-project npm run package:fixed
+```
+
+The last line prints the verified candidate path. For a fresh installation,
+move that `coco.app` next to the repository and name it `coco Fixed.app`.
+If there is already a copy there, use the update or migration path below.
+
+**Subsequent updates.** Quit the installed app and run the following.
+
+```sh
+uv run --no-project npm run update:fixed
+```
+
+The command uses the existing `service-dist/coco-services`. If Python services
+or Rust extensions changed, rebuild them first with
+`uv run --no-project npm run build:services`. To prepare a build without
+installing it, run `uv run --no-project npm run package:fixed`. Set
+`COCO_FIXED_VERSION` to the new numeric version when changing releases.
+Otherwise the installed marketing version stays the same and the build number
+advances. Open the installed app again after the update.
+
+New installations use `local.glance.coco.fixed`. Updates read the existing
+local bundle identifier and require the same identifier and the same
+non-exportable identity named `Coco Fixed Build Signing` in the dedicated
+`Coco-Fixed-Signing.keychain-db` keychain. If the keychain is locked, unlock
+it in Keychain Access or use the system password dialog with
+`uv run --no-project /usr/bin/security unlock-keychain -u "$HOME/Library/Keychains/Coco-Fixed-Signing.keychain-db"`.
+Keep this password private. It is separate from the Mac login password.
+No upstream update feed is installed. The updater checks both bundles, their
+designated requirements, the signing certificate, helpers and service binaries
+before switching. A rollback copy is kept under `work/coco-fixed.noindex`
+outside the output directory. The original upstream packaging commands use a
+different identity and must never be used to replace this app.
+
+**Migrating an existing ad-hoc build.** Keep the old app in place while
+creating the identity and building a candidate as above. Quit the old copy.
+Do not re-run keychain setup during updates. Inspect the current ad-hoc signature with
+`uv run --no-project codesign -d -r- "../../coco Fixed.app"`, then run
+`uv run --no-project node scripts/package-fixed.cjs --migrate "$CANDIDATE" "$OLD_CDHASH"`
+with the verified candidate path and the current 40-digit hex code hash.
+This identity change may require a one-time privacy approval. The workflow
+does not change macOS trust or privacy settings. Losing or rotating the
+signing key requires an explicit migration. It is for local use on this Mac
+and does not provide Developer ID notarization.
+
 ### Signed macOS releases
 
 Local `npm run package` enforces signing (`forceCodeSigning: true` in
 `package.json`) and requires a valid `Developer ID Application` identity
-(whereas GitHub Actions automatically falls back to unsigned `.dmg`/`.zip`
-installers when the signing/notarization secrets are absent). On a local build
+(GitHub Actions uses ad-hoc signing when credentials are incomplete). On a local build
 Mac, install the certificate and its private key in the login keychain, then
 verify it with:
 

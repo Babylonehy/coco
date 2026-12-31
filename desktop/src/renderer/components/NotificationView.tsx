@@ -397,7 +397,9 @@ export function NotificationBubble({
 
   return (
     <div
-      className={`toast-card${isPrompt ? ' toast-card--compact' : ''}${
+      className={`toast-card${
+        isSuggestionPreview || isRevealedSuggestion ? ' floating-suggestion' : ''
+      }${isPrompt ? ' toast-card--compact' : ''}${
         isSuggestionPreview ? ' toast-card--suggestion-preview' : ''
       }${isFrameworkOverview ? ' toast-card--framework-overview' : ''}${
         isFrameworkPager && !isFrameworkOverview
@@ -484,6 +486,11 @@ export function NotificationBubble({
               remarkPlugins={[remarkGfm, remarkMath]}
               rehypePlugins={[rehypeKatex]}
               components={markdownComponents}
+              disallowedElements={
+                isSuggestionPreview || isRevealedSuggestion
+                  ? ['hr', 'input', 'img']
+                  : undefined
+              }
             >
               {currencySafeMarkdown(displayMessage)}
             </Markdown>
@@ -571,9 +578,6 @@ export default function NotificationView() {
   const [visible, setVisible] = useState(false);
   const [payload, setPayload] = useState<NotificationPayload | null>(null);
   const [loadingSuggestion, setLoadingSuggestion] = useState(false);
-  const [suggestionRating, setSuggestionRating] = useState<
-    'up' | 'down' | null
-  >(null);
   const [expanded, setExpanded] = useState(false);
   const [frameworkPage, setFrameworkPage] = useState<0 | 1>(0);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -619,7 +623,6 @@ export default function NotificationView() {
           sessionInvite: incoming?.sessionInvite === true,
         });
         setLoadingSuggestion(false);
-        setSuggestionRating(null);
         setExpanded(false);
         setFrameworkPage(0);
         setVisible(true);
@@ -664,29 +667,25 @@ export default function NotificationView() {
   };
 
   const rateInstantSuggestion = (rating: 'up' | 'down') => {
-    if (
-      suggestionRating === rating ||
-      !payload.observationId ||
-      !payload.suggestion
-    ) {
-      return;
-    }
-    const previousRating = suggestionRating;
-    setSuggestionRating(rating);
-    const ratedAt = Math.floor(Date.now() / 1000);
-    ipc?.sendMessage('activity-support-rated', {
-      observationId: payload.observationId,
-      rating,
-      ratedAt,
-    });
+    if (!payload.suggestion) return;
     ipc?.sendMessage('training-feedback', {
       kind: rating === 'up' ? 'thumbs_up' : 'thumbs_down',
-      previous_kind: previousRating ? `thumbs_${previousRating}` : null,
+      previous_kind: null,
       surface: 'notification',
-      observation_id: payload.observationId,
+      observation_id: payload.observationId ?? null,
       status: payload.status,
       text: payload.suggestion.copyText ?? null,
     });
+    if (payload.observationId) {
+      ipc?.sendMessage('activity-support-rated', {
+        observationId: payload.observationId,
+        rating,
+        ratedAt: Math.floor(Date.now() / 1000),
+        surface: 'notification',
+      });
+    }
+    setVisible(false);
+    window.close();
   };
 
   const handleAction = async () => {
@@ -865,7 +864,6 @@ export default function NotificationView() {
         suggestion={payload.suggestion}
         onChatAboutSuggestion={() => handleChatAboutSuggestion()}
         onRunSuggestion={() => handleChatAboutSuggestion(true)}
-        suggestionRating={suggestionRating}
         onRateSuggestion={rateInstantSuggestion}
         adjustable={payload.adjustable}
         expanded={expanded}

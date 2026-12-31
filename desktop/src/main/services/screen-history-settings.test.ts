@@ -9,13 +9,14 @@ beforeEach(() => {
 });
 afterEach(() => fs.rmSync(directory, { recursive: true, force: true }));
 
-it('defaults to on and honors an explicit environment override until saved', async () => {
+it('loads the history model only with an explicit environment or saved opt-in', async () => {
   const file = path.join(directory, 'settings.json');
   const defaults = new ScreenHistorySettings(
     () => file,
     () => undefined,
   );
-  expect(defaults.read()).toBe(true);
+  expect(defaults.read()).toBe(false);
+  expect(new ScreenHistorySettings(() => file, () => '1').read()).toBe(true);
   const disabled = new ScreenHistorySettings(
     () => file,
     () => '0',
@@ -58,7 +59,7 @@ it('does not claim an off setting was saved when collection could not be stopped
       throw new Error('Unavailable');
     }),
   ).rejects.toThrow('Unavailable');
-  expect(settings.read()).toBe(true);
+  expect(settings.read()).toBe(false);
   expect(fs.existsSync(file)).toBe(false);
 });
 

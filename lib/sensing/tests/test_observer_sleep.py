@@ -5,10 +5,114 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 from sensing import segment_processor, sensing_server
+from sensing.activity import SensingActivityMonitor
 from sensing.observer_gate import ObserverPaused
 from sensing.screen import Screen
 from sensing.segment_processor import AiTutoringProcessor
 from sensing.streamer import Streamer
+
+
+@pytest.mark.asyncio
+async def test_ticker_uses_system_activity_when_listeners_are_silent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = [100.0]
+    idle = [1.0]
+    screen = Screen.__new__(Screen)
+    screen._last_active_click_time = 0
+    screen._activity_monitor = SensingActivityMonitor(
+        300.0,
+        idle_seconds=lambda: idle[0],
+        display_is_asleep=lambda: False,
+        clock=lambda: clock[0],
+    )
+    screen._activity_monitor.refresh()
+    screen._inspect = AsyncMock(return_value=("frame.jpg", "now"))
+    streamer = SimpleNamespace(
+        observer_gate=SimpleNamespace(enabled=True), generate_observation=AsyncMock()
+    )
+    monkeypatch.setattr(sensing_server, "screen", screen)
+    monkeypatch.setattr(sensing_server, "streamer", streamer)
+    monkeypatch.setattr(sensing_server, "_get_ai_processor", lambda: object())
+    monkeypatch.setattr(sensing_server, "_observer_ticker_wake_event", None)
+
+    async def tick() -> None:
+        waits = iter([TimeoutError, asyncio.CancelledError])
+
+        async def wait_once(awaitable, timeout: float) -> None:
+            awaitable.close()
+            await asyncio.sleep(0)
+            raise next(waits)
+
+        monkeypatch.setattr(asyncio, "wait_for", wait_once)
+        await sensing_server._observer_ticker(8.0)
+
+    await tick()
+    streamer.generate_observation.assert_awaited_once_with(
+        type="snapshot", image_path="frame.jpg", timestamp="now"
+    )
+    clock[0] += 20.0  # A stale sample cannot keep the ticker running.
+    await tick()
+    idle[0] = 65.0
+    screen._activity_monitor.refresh()
+    await tick()
+    idle[0] = 0.5
+    screen._activity_monitor.refresh()
+    streamer.observer_gate.enabled = False
+    await tick()
+    streamer.observer_gate.enabled = True
+    monkeypatch.setattr(screen, "_skip", lambda: True)
+    await tick()
+    screen._inspect.assert_awaited_once()
+    monkeypatch.setattr(screen, "_skip", lambda: False)
+    await tick()
+    assert streamer.generate_observation.await_count == 2
+    assert screen._last_active_click_time == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("busy", [True, False])
+async def test_one_second_ticker_skips_busy_or_unchanged_frames(
+    monkeypatch: pytest.MonkeyPatch, busy: bool
+) -> None:
+    screen = SimpleNamespace(
+        _inspect=AsyncMock(return_value=("frame.jpg", "now")),
+        visual_revision=1,
+        is_sensing_paused=lambda: False,
+        _skip=lambda: False,
+        seconds_since_activity=lambda: 1.5,
+    )
+    hold = asyncio.Event()
+
+    async def model(**kwargs: str) -> None:
+        if busy:
+            await hold.wait()
+
+    observe = AsyncMock(side_effect=model)
+    streamer = SimpleNamespace(
+        observer_gate=SimpleNamespace(enabled=True), generate_observation=observe
+    )
+    monkeypatch.setattr(sensing_server, "screen", screen)
+    monkeypatch.setattr(sensing_server, "streamer", streamer)
+    monkeypatch.setattr(sensing_server, "_get_ai_processor", lambda: object())
+    monkeypatch.setattr(sensing_server, "_observer_ticker_wake_event", None)
+    monkeypatch.setattr(sensing_server, "_observer_ticks", 0)
+    monkeypatch.setattr(sensing_server, "_observer_requests", 0)
+
+    async def wait_once(awaitable, timeout: float) -> None:
+        awaitable.close()
+        await asyncio.sleep(0)
+        if sensing_server._observer_ticks == 4:
+            raise asyncio.CancelledError
+        if sensing_server._observer_ticks == 2:
+            screen.visual_revision += 1
+        raise TimeoutError
+
+    monkeypatch.setattr(asyncio, "wait_for", wait_once)
+    await sensing_server._observer_ticker(1.0)
+    assert sensing_server._observer_ticks == 4
+    assert sensing_server._observer_requests == (1 if busy else 2)
+    assert observe.await_count == screen._inspect.await_count == (1 if busy else 2)
 
 
 @pytest.mark.asyncio

@@ -1,5 +1,6 @@
-/* Transparent full-display overlay root: click-through everywhere except the card. */
+/* Transparent full-display overlay root: click-through everywhere except text and controls. */
 .suggestion-overlay-root {
+  --overlay-ink: #ff685c;
   position: fixed;
   inset: 0;
   width: 100vw;
@@ -11,104 +12,54 @@
   font-family: var(--coco-font-family);
 }
 
-.suggestion-overlay-svg {
-  position: fixed;
-  inset: 0;
-  width: 100%;
-  height: 100%;
+.suggestion-overlay-arrow {
+  position: absolute;
+  color: var(--overlay-ink);
   pointer-events: none;
-  overflow: visible;
+  animation: cocoArrowIn 210ms ease-out;
 }
 
-.suggestion-overlay-target-halo {
-  fill: rgba(70, 123, 174, 0.08);
-  stroke: rgba(252, 118, 50, 0.35);
-  stroke-width: 6;
-  animation: cocoOverlayPulse 2.4s ease-in-out infinite;
+.suggestion-overlay-root[data-light-background='true'] {
+  --overlay-ink: #d84136;
 }
 
-.suggestion-overlay-target-box {
-  fill: rgba(252, 118, 50, 0.06);
-  stroke: var(--coco-color-orange, #fc7632);
-  stroke-width: 2.25;
-  filter: drop-shadow(0 2px 8px rgba(32, 74, 121, 0.28));
+.suggestion-overlay-root[data-light-background='true'] .floating-suggestion.suggestion-overlay-card {
+  --coco-color-text-secondary: #162235;
+  text-shadow: 0 1px 4px rgb(255 255 255 / 75%);
 }
 
-.suggestion-overlay-anchor-ring {
-  fill: rgba(252, 118, 50, 0.18);
-  stroke: var(--coco-color-orange, #fc7632);
-  stroke-width: 1.5;
-  animation: cocoOverlayPulse 2.2s ease-in-out infinite;
+@keyframes cocoArrowIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
-.suggestion-overlay-anchor-dot {
-  fill: var(--coco-color-orange, #fc7632);
-  stroke: #ffffff;
-  stroke-width: 2;
-}
-
-.suggestion-overlay-connector-shadow {
-  fill: none;
-  stroke: rgba(17, 24, 39, 0.34);
-  stroke-width: 4;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.suggestion-overlay-connector {
-  fill: none;
-  stroke: var(--coco-color-orange, #fc7632);
-  stroke-width: 2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.suggestion-overlay-connector-tip {
-  fill: var(--coco-color-orange, #fc7632);
-  stroke: #ffffff;
-  stroke-width: 1.5;
-}
-
-@keyframes cocoOverlayPulse {
-  0%,
-  100% {
-    opacity: 0.72;
-  }
-  50% {
-    opacity: 0.34;
-  }
-}
-
-/* Interactive floating suggestion callout card */
 .suggestion-overlay-card {
-  position: fixed;
-  pointer-events: auto;
+  position: absolute;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 14px 16px;
-  border-radius: var(--coco-radius-card, 16px);
-  background: rgba(255, 255, 255, 0.96);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border: 1px solid rgba(32, 74, 121, 0.16);
-  box-shadow:
-    0 14px 36px rgba(15, 23, 42, 0.2),
-    0 2px 8px rgba(15, 23, 42, 0.08);
-  color: var(--coco-color-text, #111827);
+  gap: 9px;
+  padding: 8px;
+  background: transparent;
   box-sizing: border-box;
   user-select: text;
-  animation: cocoOverlayCardIn 160ms cubic-bezier(0.16, 1, 0.3, 1);
+  animation: cocoOverlayCardIn 240ms cubic-bezier(0.18, 0.85, 0.3, 1.08);
 }
 
 @keyframes cocoOverlayCardIn {
   from {
     opacity: 0;
-    transform: translateY(4px) scale(0.985);
+    transform: translateY(13px);
   }
   to {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .suggestion-overlay-arrow,
+  .suggestion-overlay-card {
+    animation: none;
   }
 }
 
@@ -119,34 +70,20 @@
   gap: 10px;
 }
 
-.suggestion-overlay-title-wrap {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-.suggestion-overlay-brand-dot {
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  flex-shrink: 0;
-  background: linear-gradient(
-    135deg,
-    var(--coco-color-orange, #fc7632),
-    var(--coco-color-primary, #204a79)
-  );
-  box-shadow: 0 0 0 3px rgba(252, 118, 50, 0.16);
+.suggestion-overlay-card button,
+.suggestion-overlay-title,
+.suggestion-overlay-body {
+  pointer-events: auto;
 }
 
 .suggestion-overlay-title {
+  min-width: 0;
   margin: 0;
-  font-size: 14px;
-  font-weight: 650;
+  font-size: 19px;
+  font-weight: 600;
   line-height: 1.3;
-  color: var(--coco-color-text, #111827);
-  overflow: hidden;
-  text-overflow: ellipsis;
+  color: var(--overlay-ink);
+  overflow-wrap: anywhere;
 }
 
 .suggestion-overlay-dismiss {
@@ -170,15 +107,19 @@
 
 .suggestion-overlay-dismiss:hover {
   background: var(--coco-color-surface-muted, #f3f4f6);
-  color: var(--coco-color-text, #111827);
+  color: #111827;
 }
 
 .suggestion-overlay-body {
-  font-size: 13px;
-  line-height: 1.48;
+  padding: 4px 6px;
+  margin: -4px -6px;
+  font-size: 17px;
+  font-weight: 500;
+  line-height: 1.4;
   color: var(--coco-color-text-secondary, #374151);
   max-height: 220px;
   overflow-y: auto;
+  scrollbar-width: none;
   word-break: break-word;
 }
 
@@ -192,25 +133,14 @@
 
 .suggestion-overlay-body pre {
   margin: 6px 0;
-  padding: 8px 10px;
-  border-radius: 8px;
-  background: #f3f4f6;
-  font-family: var(--coco-font-mono);
+  white-space: pre-wrap;
   font-size: 12px;
   overflow-x: auto;
 }
 
 .suggestion-overlay-body code {
   font-family: var(--coco-font-mono);
-  font-size: 12px;
-  background: rgba(32, 74, 121, 0.07);
-  padding: 1px 4px;
-  border-radius: 4px;
-}
-
-.suggestion-overlay-body pre code {
-  background: transparent;
-  padding: 0;
+  font-size: 15px;
 }
 
 .suggestion-overlay-footer {
@@ -218,8 +148,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding-top: 8px;
-  border-top: 1px solid rgba(229, 231, 235, 0.9);
+  flex-wrap: wrap;
 }
 
 .suggestion-overlay-actions {
@@ -253,7 +182,7 @@
 }
 
 .suggestion-overlay-copy-btn.is-copied {
-  background: rgba(22, 163, 74, 0.12);
+  background: #ecfdf5;
   border-color: rgba(22, 163, 74, 0.4);
   color: var(--coco-color-success, #16a34a);
 }
@@ -279,13 +208,4 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-}
-
-.suggestion-overlay-status-pill {
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--coco-color-primary, #204a79);
-  background: var(--coco-color-accent-soft, #e9efff);
-  padding: 2px 7px;
-  border-radius: 999px;
 }

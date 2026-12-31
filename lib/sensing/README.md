@@ -100,8 +100,9 @@ By default (`--enable_judge=False`), the judge does not run and the experience i
 
 The observer fires from three sources:
 
-- **Time-driven tick.** An always-on loop observes the current screen every `observer_interval_seconds` whenever the user has been active within the last ~2 intervals. It is **decoupled from action volume**, so it catches low-distinct-action activity like **scrolling a long list** and **short tasks** that the action path misses.
-  - Lower `observer_interval_seconds` for snappier suggestions, raise it to cut VLM cost (each observation is one multimodal call).
+- **Time-driven tick.** Set `observer_interval_seconds` from 1 to 600 seconds. A monotonic timer checks for activity and screen changes independently of action volume. The activity window lasts for two intervals or one interval plus five seconds, whichever is longer.
+  - Only one periodic observation runs at a time. A busy tick skips capture without queuing a screenshot. An unchanged screen can be skipped once the input has been idle for one interval.
+  - Shorter intervals can increase model usage. Generating a suggestion takes additional time. Compare `observer_ticks` and `observer_requests` at `/screen-history/status` to see how many checks dispatched periodic observations since startup.
 - **Action-accumulation snapshot.** The streamer adds one snapshot per processing cycle; an observation fires only once the buffer reaches `snapshot_buffer_max_size`.
 - **Idle / user prompt.** The `pause` observation fires after the screen idle timeout; a `user_prompt` observation fires when the user sends a message.
 

@@ -342,18 +342,6 @@
   opacity: 1;
 }
 
-/* Transient confirmation after Copy / Approve. */
-.observation-bubble-toast {
-  margin-top: var(--coco-space-2);
-  padding: 6px 10px;
-  font-size: var(--coco-text-caption);
-  font-weight: 600;
-  text-align: center;
-  border-radius: var(--coco-radius-control);
-  color: var(--coco-color-surface);
-  background: var(--bubble-accent);
-}
-
 /* Action buttons inside the bubble (Tier 2 "Help me with this" /
    Tier 3 "View conversation"). Styled to match the bubble's accent color
    so they feel native rather than injected. */
@@ -1556,6 +1544,87 @@
   color: var(--coco-color-primary-hover);
   border-color: var(--coco-color-accent-border);
   background: rgba(var(--coco-color-primary-rgb), 0.12);
+}
+
+/* MiniSkydive-style bare labels. The shadow follows the letters only. */
+.floating-suggestion:is(.suggestion-overlay-card, .observation-bubble, .toast-card) {
+  --coco-color-text: #fff;
+  --coco-color-text-secondary: #fff;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  font-family: system-ui, -apple-system, sans-serif;
+  text-shadow: 0 1px 4px rgb(0 0 0 / 55%);
+}
+
+.floating-suggestion :is(
+  .observation-bubble-tail,
+  .bubble-framework-page-bars,
+  .toast-framework-page-bars,
+  .toast-brand-dot
+),
+.floating-suggestion .observation-bubble-label::before {
+  display: none;
+}
+
+.floating-suggestion :is(
+  .observation-suggestion-body,
+  .bubble-metrics-row span,
+  .toast-header,
+  .toast-markdown .response-code-block,
+  .toast-markdown pre,
+  .toast-markdown code,
+  .toast-markdown blockquote
+) {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  color: var(--coco-color-text);
+  scrollbar-width: none;
+}
+
+.floating-suggestion .observation-suggestion-body {
+  flex-basis: auto;
+  min-height: 0;
+  padding: 2px;
+}
+
+.floating-suggestion button {
+  text-shadow: none;
+}
+
+.floating-suggestion .toast-markdown {
+  scrollbar-width: none;
+}
+
+.floating-suggestion .response-code-block > button {
+  width: fit-content;
+  margin: 0 0 3px;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+@media (prefers-color-scheme: light) {
+  .floating-suggestion:is(.observation-bubble, .toast-card) {
+    --coco-color-text: #162235;
+    --coco-color-text-secondary: #162235;
+    text-shadow: 0 1px 4px rgb(255 255 255 / 75%);
+  }
+}
+
+.floating-suggestion :is(
+  .coco-rating-btn,
+  .suggestion-overlay-dismiss,
+  .bubble-dismiss-btn,
+  .toast-close,
+  .toast-window-control
+):not(:hover):not(.is-selected) {
+  background: #f1f5f9;
+  color: #243b55;
 }
 
 /* Thumbs up/down (RatingButtons), shared by the pop-up, pet bubble, chat and

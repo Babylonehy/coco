@@ -52,9 +52,9 @@ export const TIMING_INTERVAL_SPECS: readonly TimingIntervalSpec[] = [
     group: 'capture',
     unit: 'seconds',
     default: 60,
-    min_value: 5,
+    min_value: 1,
     max_value: 600,
-    step: 5,
+    step: 1,
   },
   {
     key: 'streamer_check_interval_seconds',

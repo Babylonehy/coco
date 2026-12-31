@@ -38,7 +38,7 @@ describe('TimingIntervalsSettings', () => {
     const updated = await store.update(
       {
         capture_frame_interval_ms: 400,
-        observer_interval_seconds: 30,
+        observer_interval_seconds: 1,
         streamer_check_interval_seconds: 15,
       },
       apply,
@@ -46,7 +46,7 @@ describe('TimingIntervalsSettings', () => {
 
     expect(apply).toHaveBeenCalledTimes(1);
     expect(updated.capture_frame_interval_ms).toBe(400);
-    expect(updated.observer_interval_seconds).toBe(30);
+    expect(updated.observer_interval_seconds).toBe(1);
     expect(updated.streamer_check_interval_seconds).toBe(15);
     expect(updated.event_debounce_ms).toBe(
       DEFAULT_TIMING_INTERVALS.event_debounce_ms,
@@ -68,7 +68,11 @@ describe('TimingIntervalsSettings', () => {
 
     await expect(
       store.update({ observer_interval_seconds: 999 }, apply),
-    ).rejects.toThrow(/5 and 600 seconds/);
+    ).rejects.toThrow(/1 and 600 seconds/);
+
+    await expect(
+      store.update({ observer_interval_seconds: 0.9 }, apply),
+    ).rejects.toThrow(/1 and 600 seconds/);
 
     await expect(
       store.update({ unknown_interval_ms: 500 }, apply),

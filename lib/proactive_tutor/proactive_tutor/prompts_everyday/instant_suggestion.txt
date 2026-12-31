@@ -37,7 +37,7 @@ Rules:
   - motivation: support persistence after setbacks, recognize a specific milestone, or encourage a needed break.
   Do not infer a person's skill level or personality. These tags describe the suggestion's purpose.
 
-Output EXACTLY ONE block in this format and nothing else:
+Output exactly one suggestion block using the formats below. For either kind, when the latest attached screenshot clearly shows the specific control, text field, or line of code the user should act on, include one <target_rect> element immediately before </suggestion>. This positions an arrow next to that element. Use a tight rectangle around the visible target, not the whole window or an unrelated error message. Its contents must be a single JSON object with numeric x, y, width, height and "coordinate_space" set to "normalized". Measure from the screenshot's top left. Divide horizontal values by image width and vertical values by image height. All values must be between 0 and 1 and the entire rectangle must fit within the screenshot. Omit this element when no image is attached, when the target is uncertain, or when the advice is general. Keep coordinates out of the title, body and prompt.
 
 For content:
 <suggestion>

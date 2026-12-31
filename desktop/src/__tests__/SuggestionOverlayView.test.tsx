@@ -55,7 +55,7 @@ function mockElectronIpc() {
 }
 
 describe('SuggestionOverlayView', () => {
-  it('renders SVG highlight, connector line, and suggestion card on screen', () => {
+  it('points from the suggestion to the target without framing it', () => {
     const { listeners } = mockElectronIpc();
     render(<SuggestionOverlayView />);
 
@@ -66,11 +66,55 @@ describe('SuggestionOverlayView', () => {
       });
     });
 
-    expect(screen.getByTestId('overlay-target-highlight')).toBeInTheDocument();
-    expect(screen.getByTestId('overlay-connector')).toBeInTheDocument();
+    const root = screen.getByTestId('suggestion-overlay-root');
+    const arrow = screen.getByTestId('overlay-connector');
+    expect(arrow).toHaveAttribute('aria-hidden', 'true');
+    expect(arrow.querySelector('rect, circle')).toBeNull();
+    expect(arrow.querySelector('polyline')).toHaveAttribute(
+      'points',
+      '468,267 454,267 440,267',
+    );
+    expect(arrow.querySelector('polyline')).toHaveAttribute(
+      'marker-end',
+      'url(#suggestion-arrow-tip)',
+    );
+    expect(arrow.querySelector('marker')).toHaveAttribute('orient', 'auto');
+    expect(root.querySelector('.suggestion-overlay-brand-dot')).toBeNull();
     expect(screen.getByText('Fix failing import')).toBeInTheDocument();
     const card = screen.getByTestId('suggestion-overlay-card');
     expect(card).toHaveStyle({ left: '468px', top: '180px', width: '340px' });
+    expect(card).toHaveClass('floating-suggestion');
+    act(() => {
+      listeners.get('suggestion-overlay-show')?.({
+        payload: { ...basePayload, message: 'Inline text\n\n---\n\n![image](example.png)' },
+        layout: {
+          ...baseLayout,
+          targetRect: null,
+          connector: { from: baseLayout.anchor!, to: { x: 462, y: 270 } },
+        },
+      });
+    });
+    expect(screen.getByText('Inline text')).toBeInTheDocument();
+    expect(root.querySelector('hr, img')).toBeNull();
+    expect(screen.getByTestId('overlay-connector').querySelector('polyline'))
+      .toHaveAttribute('points', '462,270 310,267');
+  });
+
+  it('aligns the arrow and text to a display above a constrained panel origin', () => {
+    const { listeners } = mockElectronIpc();
+    render(<SuggestionOverlayView />);
+    act(() => {
+      listeners.get('suggestion-overlay-show')?.({
+        payload: basePayload,
+        layout: {
+          ...baseLayout,
+          windowBounds: { ...baseLayout.windowBounds, y: -30 },
+        },
+      });
+    });
+    expect(screen.getByTestId('suggestion-overlay-root')).toHaveStyle({
+      transform: 'translate(0px, -30px)',
+    });
   });
 
   it('renders gracefully in fallback mode without target highlight or connector', () => {
@@ -129,56 +173,33 @@ describe('SuggestionOverlayView', () => {
     ).toHaveTextContent('Copied');
   });
 
-  it('wires thumbs up and thumbs down rating controls to existing IPC handlers', () => {
+  it.each([
+    ['up', 'Good suggestion'],
+    ['down', 'Not helpful'],
+  ] as const)('closes immediately after thumbs %s without a dismiss rating', (rating, name) => {
     const { listeners, sendMessage } = mockElectronIpc();
     render(<SuggestionOverlayView />);
-
-    act(() => {
-      listeners.get('suggestion-overlay-show')?.({
-        payload: basePayload,
-        layout: baseLayout,
-      });
+    const show = () => act(() => {
+      listeners.get('suggestion-overlay-show')?.({ payload: basePayload, layout: baseLayout });
     });
-
-    const upBtn = screen.getByRole('button', { name: 'Good suggestion' });
-    const downBtn = screen.getByRole('button', { name: 'Not helpful' });
-
-    fireEvent.click(upBtn);
-    expect(upBtn).toHaveAttribute('aria-pressed', 'true');
-    expect(sendMessage).toHaveBeenCalledWith(
-      'activity-support-rated',
+    show();
+    fireEvent.click(screen.getByRole('button', { name }));
+    expect(screen.queryByRole('button', { name })).toBeNull();
+    expect(sendMessage).toHaveBeenCalledWith('activity-support-rated',
+      expect.objectContaining({ observationId: 'obs-42', rating, surface: 'overlay' }));
+    expect(sendMessage).toHaveBeenCalledWith('training-feedback',
       expect.objectContaining({
-        observationId: 'obs-42',
-        rating: 'up',
-      }),
-    );
-    expect(sendMessage).toHaveBeenCalledWith(
-      'training-feedback',
-      expect.objectContaining({
-        kind: 'thumbs_up',
-        previous_kind: null,
-        surface: 'overlay',
-        observation_id: 'obs-42',
-        status: 'mistake',
+        kind: `thumbs_${rating}`, previous_kind: null, surface: 'overlay',
+        observation_id: 'obs-42', status: 'mistake',
         text: 'import { parse } from "./parser";',
-      }),
-    );
-
-    fireEvent.click(downBtn);
-    expect(downBtn).toHaveAttribute('aria-pressed', 'true');
-    expect(upBtn).toHaveAttribute('aria-pressed', 'false');
-    expect(sendMessage).toHaveBeenCalledWith(
-      'training-feedback',
-      expect.objectContaining({
-        kind: 'thumbs_down',
-        previous_kind: 'thumbs_up',
-        surface: 'overlay',
-        observation_id: 'obs-42',
-      }),
-    );
+      }));
+    expect(sendMessage.mock.calls.filter(([key]) => key === 'training-feedback')).toHaveLength(1);
+    expect(sendMessage).toHaveBeenCalledWith('suggestion-overlay-dismiss', { id: basePayload.id });
+    show();
+    expect(screen.getByRole('button', { name })).toBeInTheDocument();
   });
 
-  it('toggles click-through mouse events on card hover and dismisses cleanly', () => {
+  it('toggles click-through over controls and dismisses cleanly', () => {
     const { listeners, sendMessage } = mockElectronIpc();
     render(<SuggestionOverlayView />);
 
@@ -189,19 +210,19 @@ describe('SuggestionOverlayView', () => {
       });
     });
 
-    const card = screen.getByTestId('suggestion-overlay-card');
-    fireEvent.mouseEnter(card);
+    const button = screen.getByRole('button', { name: 'Copy suggestion' });
+    fireEvent.mouseEnter(button);
     expect(sendMessage).toHaveBeenCalledWith('suggestion-overlay-pointer', {
       interactive: true,
     });
 
-    fireEvent.mouseLeave(card);
+    fireEvent.mouseLeave(button);
     expect(sendMessage).toHaveBeenCalledWith('suggestion-overlay-pointer', {
       interactive: false,
     });
 
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss suggestion' }));
-    expect(sendMessage).toHaveBeenCalledWith('suggestion-overlay-dismiss');
+    expect(sendMessage).toHaveBeenCalledWith('suggestion-overlay-dismiss', { id: basePayload.id });
     expect(sendMessage).toHaveBeenCalledWith(
       'training-feedback',
       expect.objectContaining({

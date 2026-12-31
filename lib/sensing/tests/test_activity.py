@@ -45,5 +45,6 @@ def test_platform_idle_failure_uses_local_activity_clock():
 
     now[0] = 16.0
     assert monitor.refresh() is True
+    assert monitor.system_idle_seconds is None
     monitor.note_activity()
     assert monitor.refresh() is False

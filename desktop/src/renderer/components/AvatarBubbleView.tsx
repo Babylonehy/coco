@@ -74,6 +74,7 @@ export default function AvatarBubbleView() {
         );
       },
     );
+    ipc?.sendMessage('avatar-bubble-ready');
     return () => {
       if (typeof removeState === 'function') removeState();
       if (typeof removePlacement === 'function') removePlacement();
@@ -136,6 +137,11 @@ export default function AvatarBubbleView() {
         bubble={bubble}
         onHelpMe={() => sendEvent('help')}
         onDismiss={() => sendEvent('dismiss')}
+        onRated={() => {
+          setPointerInside(false);
+          setBubble(null);
+          if (!bubble?.observationId) sendEvent('dismiss');
+        }}
         onViewConversation={() => sendEvent('view-conversation')}
         onChatAboutSuggestion={() => sendEvent('chat')}
         onRunSuggestion={() => sendEvent('run')}

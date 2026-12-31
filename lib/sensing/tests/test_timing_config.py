@@ -36,7 +36,7 @@ def test_default_config_matches_all_specs():
         ("capture_frame_interval_ms", 200.5),
         ("capture_frame_interval_ms", True),
         ("capture_frame_interval_ms", "200"),
-        ("observer_interval_seconds", 4.9),
+        ("observer_interval_seconds", 0.9),
         ("observer_interval_seconds", 600.1),
         ("observer_interval_seconds", float("nan")),
         ("observer_interval_seconds", float("inf")),
@@ -198,7 +198,7 @@ def test_timing_intervals_api_get_update_reset_and_session_preservation(
         "/config/timing-intervals",
         json={
             "capture_frame_interval_ms": 500,
-            "observer_interval_seconds": 30,
+            "observer_interval_seconds": 1,
             "streamer_check_interval_seconds": 10,
             "inactivity_timeout_seconds": 120,
         },
@@ -206,7 +206,7 @@ def test_timing_intervals_api_get_update_reset_and_session_preservation(
     assert put_resp.status_code == 200
     updated = put_resp.json()["intervals"]
     assert updated["capture_frame_interval_ms"] == 500
-    assert updated["observer_interval_seconds"] == 30.0
+    assert updated["observer_interval_seconds"] == 1.0
     assert updated["streamer_check_interval_seconds"] == 10.0
     assert updated["inactivity_timeout_seconds"] == 120.0
     # Unspecified fields remain at their current values
@@ -216,6 +216,7 @@ def test_timing_intervals_api_get_update_reset_and_session_preservation(
     fake_streamer.set_check_interval.assert_called_once_with(10.0)
     assert wake_event.is_set()
     assert store.load().capture_frame_interval_ms == 500
+    assert store.load().observer_interval_seconds == 1.0
     # Active session state was NOT disrupted
     assert sensing_server._active_session_id == "session-123"
     assert sensing_server._active_session_scenario == "student_learning"

@@ -364,6 +364,7 @@ class Screen(Observer):
             min_change_ratio=min_change_ratio,
         )
         self._last_diff_results: dict[int, FrameDiffResult] = {}
+        self.visual_revision = 0
 
         # scroll activity tracking
         self._scroll_last_time: float | None = None
@@ -1292,8 +1293,11 @@ class Screen(Observer):
         return path, ts
 
     # ─────────────────────────────── get last active click time
-    def get_last_active_click_time(self) -> float:
-        return self._last_active_click_time
+    def seconds_since_activity(self) -> float:
+        """Combine local timer resets with aggregate activity, without adding actions."""
+        local_idle = max(0.0, time.time() - self._last_active_click_time)
+        system_idle = self._activity_monitor.system_idle_seconds
+        return local_idle if system_idle is None else min(local_idle, system_idle)
 
     # ─────────────────────────────── main async worker
     async def _worker(self) -> None:  # overrides base class
@@ -1368,9 +1372,6 @@ class Screen(Observer):
             key_listener = keyboard.Listener(
                 on_press=lambda key: schedule_key_event(key, "press"),
             )
-            mouse_listener.start()
-            key_listener.start()
-
             # ---- nested helper inside the async context ----
             async def flush():
                 if self._pending_event is None:
@@ -1547,6 +1548,10 @@ class Screen(Observer):
                     self._debounce_sec, debounce_flush
                 )
 
+            # Callbacks may fire synchronously on start. All handlers must exist.
+            mouse_listener.start()
+            key_listener.start()
+
             # ---- main capture loop ----
             log.info(f"Screen observer started — guarding {self._guard or '∅'}")
             frame_count = 0
@@ -1644,6 +1649,9 @@ class Screen(Observer):
 
                     async with self._frame_lock:
                         self._frames[idx] = frame
+                        # Accumulate changes between ticks without retaining images.
+                        if diff_result is None or diff_result.changed_cells:
+                            self.visual_revision += 1
                         self._frame_timestamps[idx] = f"{time.time():.5f}"
                         if self._screen_history is not None and (
                             diff_result is None
@@ -1673,13 +1681,13 @@ class Screen(Observer):
                 # Check for keyboard session timeout (encodes _final.jpg once)
                 await self._check_keyboard_timeout()
 
-                now = time.time()
                 # Check for idle state
-                if (
+                if self.seconds_since_activity() <= self._idle_timeout:
+                    self._idle_triggered = False
+                elif (
                     self.observer_enabled
                     and not self.is_sensing_paused()
                     and not self._skip()
-                    and now - self._last_active_click_time > self._idle_timeout
                     and not self._idle_triggered
                 ):
                     self._idle_triggered = True

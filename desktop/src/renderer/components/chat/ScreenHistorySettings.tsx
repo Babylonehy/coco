@@ -57,6 +57,17 @@ export default function ScreenHistorySettings() {
         disabled={history.enabled === null || history.saving}
         onChange={(enabled) => void history.update(enabled)}
       />
+      <p className="settings-note">
+        Optional. The local history model uses several GB of memory. Live
+        suggestions and chat work with history turned off.
+      </p>
+      {history.enabled && usage?.state === 'error' && (
+        <p role="alert">
+          {usage.error?.includes('memory budget')
+            ? 'Indexing stopped to free memory. Switch history off and on to retry.'
+            : 'Indexing stopped. Switch history off and on to retry.'}
+        </p>
+      )}
       <details className="settings-note">
         <summary>About indexing and memory usage</summary>
         <p>
@@ -66,8 +77,8 @@ export default function ScreenHistorySettings() {
           this device.
         </p>
         <p>
-          Allow about 6.5 GB of memory for one loaded StreamEmbed model. On
-          macOS, Activity Monitor → Memory shows memory pressure and swap usage.
+          When no frames or queries arrive, Coco releases the local indexer.
+          The next search or capture can take longer while the model reloads.
         </p>
       </details>
       {typeof usage?.bytes === 'number' && (

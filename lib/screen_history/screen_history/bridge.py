@@ -24,9 +24,15 @@ from typing import Any
 from memory.paths import default_memory_db_path
 from PIL import Image
 
+from screen_history.footprint import footprint_bytes
 from screen_history.status import write_status
 
 logger = logging.getLogger(__name__)
+
+IDLE_RELEASE_SECONDS = 90.0
+MEMORY_BUDGET_BYTES = 7680 * 1024 * 1024
+SAMPLE_SECONDS = 2.0
+OVER_BUDGET_SAMPLES = 3
 
 
 @dataclass(frozen=True)
@@ -41,14 +47,12 @@ def encode_frames(frames: list[HistoryFrame]) -> bytes:
     images = []
     for item in frames:
         frame = item.frame
-        image = Image.frombytes("RGB", (frame.width, frame.height), frame.rgb)
-        # Bound pipe traffic and worker memory; preserve small images as-is.
-        if image.width > 1280:
-            image = image.resize(
-                (1280, max(1, image.height * 1280 // image.width)),
-                Image.Resampling.LANCZOS,
-            )
-        with io.BytesIO() as buffer:
+        with (
+            Image.frombytes("RGB", (frame.width, frame.height), frame.rgb) as image,
+            io.BytesIO() as buffer,
+        ):
+            # Also bound portrait and rotated displays before serializing them.
+            image.thumbnail((1280, 1280), Image.Resampling.LANCZOS)
             image.save(buffer, "PNG", compress_level=1)
             images.append(
                 {
@@ -86,6 +90,18 @@ class ScreenHistory:
         self._started = asyncio.Event()
         self._write_lock = asyncio.Lock()
         self._queries: dict[str, asyncio.Future] = {}
+        self._idle = False
+        self._closed = False
+        self._finishing = False
+        self._last_work = time.monotonic()
+        self._footprint: int | None = None
+
+    def _start(self) -> None:
+        self._idle = False
+        self._finishing = False
+        self._started.clear()
+        self._last_work = time.monotonic()
+        self._task = asyncio.create_task(self._run())
 
     async def _write(self, payload: bytes) -> None:
         async with self._write_lock:
@@ -95,22 +111,27 @@ class ScreenHistory:
             await self._process.stdin.drain()
 
     async def search(self, arguments: dict) -> dict:
-        if self._task is None or self._task.done():
+        if self._finishing and self._task is not None and not self._closed:
+            await asyncio.shield(self._task)
+        if self._idle and not self._closed:
+            self._start()
+        if self._closed or self._task is None or self._task.done():
             return {
                 "error": "Screen history is not ready; wait for sensing to capture a frame"
             }
         if len(self._queries) >= 4:
             return {"error": "Screen history search is busy; retry shortly"}
         request_id = uuid.uuid4().hex
+        future = asyncio.get_running_loop().create_future()
+        self._queries[request_id] = future
         try:
             async with asyncio.timeout(90):
+                self._last_work = time.monotonic()
                 await self._started.wait()
-                if self._task.done():
+                if self._closed or self._task.done():
                     return {
                         "error": "Screen history worker is unavailable; restart sensing"
                     }
-                future = asyncio.get_running_loop().create_future()
-                self._queries[request_id] = future
                 await self._write(
                     (
                         json.dumps(
@@ -128,6 +149,7 @@ class ScreenHistory:
             return {"error": f"Screen history search unavailable: {exc}"}
         finally:
             self._queries.pop(request_id, None)
+            self._last_work = time.monotonic()
 
     async def _read_responses(self, stream) -> None:
         async for line in stream:
@@ -145,12 +167,14 @@ class ScreenHistory:
                     response.get("result")
                     or {"error": response.get("error", "Invalid worker response")}
                 )
+            # Do not pin the last screenshot result until the next search.
+            del future, response, line
 
     @classmethod
     def from_env(cls, *, enabled: bool | None = None) -> ScreenHistory | None:
         if enabled is None:
             enabled = os.environ.get(
-                "COCO_SCREEN_HISTORY_ENABLED", "1"
+                "COCO_SCREEN_HISTORY_ENABLED", "0"
             ).strip().lower() in {
                 "1",
                 "true",
@@ -189,9 +213,10 @@ class ScreenHistory:
     def submit(self, frames: list[HistoryFrame]) -> None:
         """Called on the sensing loop with fresh frames, after capture guards."""
         if (
-            self._standalone
+            self._closed
+            or self._standalone
             or not frames
-            or (self._task is not None and self._task.done())
+            or (not self._idle and self._task is not None and self._task.done())
         ):
             return
         now = time.monotonic()
@@ -204,12 +229,49 @@ class ScreenHistory:
             self._queue.get_nowait()
             self.dropped += 1
         self._queue.put_nowait(frames)
-        if self._task is None:
-            self._task = asyncio.create_task(self._run())
+        if self._task is None or self._idle:
+            self._start()
+
+    async def _watch_memory(self, pid: int) -> None:
+        """Run independently of the pipe, including during a blocked drain."""
+        over = 0
+        while True:
+            await asyncio.sleep(SAMPLE_SECONDS)
+            self._footprint = footprint_bytes(pid)
+            if self._footprint is not None and self._footprint > MEMORY_BUDGET_BYTES:
+                over += 1
+                if over >= OVER_BUDGET_SAMPLES:
+                    raise MemoryError("Screen history exceeded its memory budget")
+            else:
+                over = 0
+
+    async def _send_frames(self) -> None:
+        while True:
+            try:
+                frames = await asyncio.wait_for(self._queue.get(), timeout=1.0)
+            except TimeoutError:
+                if (
+                    not self._standalone
+                    and not self._queries
+                    and self._queue.empty()
+                    and time.monotonic() - self._last_work
+                    >= max(IDLE_RELEASE_SECONDS, 2 * self.interval)
+                ):
+                    self._finishing = True
+                    return
+                continue
+            payload = await asyncio.to_thread(encode_frames, frames)
+            del frames
+            await self._write(payload)
+            del payload
+            self.sent_groups += 1
+            self.last_sent_at = time.time()
+            self._last_work = time.monotonic()
 
     async def _run(self) -> None:
         failure = None
-        responses = None
+        tasks: list[asyncio.Task] = []
+        resting = False
         try:
             self.index_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
             self.index_dir.chmod(0o700)
@@ -227,37 +289,37 @@ class ScreenHistory:
                     limit=16 * 1024 * 1024,
                     start_new_session=os.name == "posix",
                 )
+            sender = asyncio.create_task(self._send_frames())
             responses = asyncio.create_task(self._read_responses(self._process.stdout))
+            tasks.extend([sender, responses])
+            if sys.platform == "darwin":
+                tasks.append(asyncio.create_task(self._watch_memory(self._process.pid)))
             self._started.set()
             logger.info("Screen history worker started; index: %s", self.index_dir)
-            while self._process.returncode is None:
-                if responses.done():
-                    responses.result()
-                    raise RuntimeError("Screen history worker response channel closed")
-                try:
-                    frames = await asyncio.wait_for(self._queue.get(), timeout=1.0)
-                except TimeoutError:
-                    continue
-                payload = await asyncio.to_thread(encode_frames, frames)
-                await self._write(payload)
-                self.sent_groups += 1
-                self.last_sent_at = time.time()
-            raise RuntimeError(f"worker exited with code {self._process.returncode}")
+            done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            for task in done:
+                task.result()
+            if responses in done:
+                raise RuntimeError("Screen history worker response channel closed")
+            resting = True
+            self._started.clear()
         except asyncio.CancelledError:
             raise
         except Exception as exc:
             failure = str(exc)
             logger.exception("Screen history indexing disabled for this run")
         finally:
-            self._started.set()
+            self._finishing = True
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
             await self._stop_process()
-            if responses is not None:
-                responses.cancel()
-                await asyncio.gather(responses, return_exceptions=True)
+            self._footprint = None
+            self._started.set()
             for future in self._queries.values():
                 if not future.done():
                     future.set_result({"error": "Screen history worker stopped"})
-            while not self._queue.empty():
+            while (not resting or self._closed) and not self._queue.empty():
                 self._queue.get_nowait()
             try:
                 status_path = self.index_dir / "worker-status.json"
@@ -273,6 +335,10 @@ class ScreenHistory:
                     )
             except Exception:
                 logger.exception("Could not write final screen history status")
+            if resting and not self._closed:
+                self._idle = True
+                if not self._queue.empty():
+                    self._start()
 
     async def _stop_process(self) -> None:
         process = self._process
@@ -317,9 +383,14 @@ class ScreenHistory:
             pass
 
     async def stop(self) -> None:
+        self._closed = True
+        self._started.set()
         if self._task is not None:
-            self._task.cancel()
+            if not self._finishing:
+                self._task.cancel()
             await asyncio.gather(self._task, return_exceptions=True)
+        while not self._queue.empty():
+            self._queue.get_nowait()
 
     def status(self) -> dict:
         return {
@@ -330,5 +401,7 @@ class ScreenHistory:
             "last_sample_at": self.last_sample_at,
             "last_sent_at": self.last_sent_at,
             "running": self._task is not None and not self._task.done(),
+            "idle": self._idle and not self._closed,
+            "footprint_bytes": self._footprint,
             "index_dir": str(self.index_dir),
         }

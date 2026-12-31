@@ -59,6 +59,7 @@ def read_groups(
                 except queue.Empty:
                     pass
             pending.put_nowait(line)
+            del line
     finally:
         ended.set()
 
@@ -102,8 +103,13 @@ def frame_iterator(pending: queue.Queue, ended: threading.Event, index_dir: Path
                             tag,
                         )
                     )
+            del line
             if frames:
+                del item
                 yield frames
+                # StreamEmbed can keep its own deferred references. Release ours
+                # before the next blocking read, including idle heartbeats.
+                del frames
         except Exception:
             logger.exception("Discarding invalid screen history capture group")
 
@@ -159,6 +165,7 @@ def serve_queries(queries: queue.Queue, ended: threading.Event, respond) -> None
         except Exception as exc:
             result = {"error": str(exc)}
         respond({"id": request["id"], "result": result})
+        del result, request
 
 
 class ServiceEncoder:
@@ -247,7 +254,9 @@ def run(index_dir: Path, stream, output=None) -> None:
         se.configure(
             index_dir=index_dir,
             capture_dir=index_dir / "captures",
-            width=1280,
+            # Reduce per-display visual tokens and temporal caches. Preserve
+            # stored screenshot resolution for inspection and search results.
+            width=768,
             capture_width=1280,
         )
         if ended.is_set():

@@ -76,6 +76,7 @@ export default function AvatarHistoryView() {
         refresh();
       }, REFRESH_DELAY_MS);
     });
+    ipc()?.sendMessage('avatar-history-ready');
     return () => {
       if (refreshTimer) clearTimeout(refreshTimer);
       if (typeof removeOpen === 'function') removeOpen();

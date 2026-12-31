@@ -12,9 +12,8 @@ const MACOS_SIGNING_SECRETS = Object.freeze([
  * Determine whether macOS code signing and Apple notarization can run based on
  * the configured release secrets.
  *
- * Signing is enabled only when all 5 required secrets are non-empty. When none
- * or only a subset are configured, signing and notarization are skipped so CI
- * can still produce unsigned `.dmg` and `.zip` installers.
+ * signingEnabled selects Developer ID signing and notarization. Incomplete
+ * credentials select the verified ad-hoc signing hook instead.
  */
 function resolveMacosSigning(env = process.env) {
   const missingSecrets = MACOS_SIGNING_SECRETS.filter(
@@ -23,7 +22,7 @@ function resolveMacosSigning(env = process.env) {
   const signingEnabled = missingSecrets.length === 0;
   const warningMessage = signingEnabled
     ? null
-    : `Missing macOS signing/notarization secrets (${missingSecrets.join(', ')}). Skipping code signing and Apple notarization; building unsigned macOS installers.`;
+    : `Missing macOS signing/notarization secrets (${missingSecrets.join(', ')}). Using ad-hoc signing without Apple notarization.`;
 
   return {
     signingEnabled,

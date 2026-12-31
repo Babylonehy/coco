@@ -668,6 +668,37 @@ describe('window controls', () => {
 });
 
 describe('interactive notification locking', () => {
+  it.each(['Good suggestion', 'Not helpful'])('closes a rated notification on %s', (name) => {
+    const close = jest.spyOn(window, 'close').mockImplementation(() => {});
+    const sendMessage = jest.fn();
+    const listeners = new Map<string, (data: unknown) => void>();
+    Object.defineProperty(window, 'electron', {
+      configurable: true,
+      value: { ipcRenderer: {
+        sendMessage,
+        on: (channel: string, callback: (data: unknown) => void) => {
+          listeners.set(channel, callback);
+          return () => listeners.delete(channel);
+        },
+      } },
+    });
+    render(<NotificationView />);
+    act(() => listeners.get('notification')?.({
+      message: 'Tip', notifType: 'instant-suggestion', observationId: 'n1',
+      suggestion: { kind: 'content', title: 'Title', body: 'Text', copyText: 'Text' },
+    }));
+    fireEvent.click(screen.getByRole('button', { name }));
+    expect(screen.queryByRole('button', { name })).toBeNull();
+    expect(sendMessage).toHaveBeenCalledWith('training-feedback',
+      expect.objectContaining({
+        kind: name === 'Good suggestion' ? 'thumbs_up' : 'thumbs_down',
+        surface: 'notification', observation_id: 'n1',
+      }));
+    expect(sendMessage.mock.calls.filter(([key]) => key === 'training-feedback')).toHaveLength(1);
+    expect(close).toHaveBeenCalledTimes(1);
+    close.mockRestore();
+  });
+
   it('locks replacements while the first framework page is displayed', () => {
     const listeners = new Map<string, (...args: any[]) => void>();
     const sendMessage = jest.fn();

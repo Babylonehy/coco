@@ -82,6 +82,18 @@ function setup() {
 beforeEach(() => jest.clearAllMocks());
 
 describe('createSuggestionOverlay', () => {
+  it('ignores delayed ratings and dismissals for a replaced suggestion', () => {
+    const { overlay, onHandlers } = setup();
+    overlay.showOverlay({ id: 'new', observationId: 'obs-2', title: 'New', message: 'Latest' });
+    const win = (BrowserWindow as unknown as jest.Mock).mock.results[0].value;
+    overlay.dismissForObservation('obs-1');
+    onHandlers.get('suggestion-overlay-dismiss')!({ sender: win.webContents }, { id: 'old' });
+    expect(overlay.isVisible()).toBe(true);
+    overlay.dismissForObservation('obs-2');
+    expect(overlay.isVisible()).toBe(false);
+    expect(win.destroy).toHaveBeenCalledTimes(1);
+  });
+
   it('creates a transparent, always-on-top, non-focus-stealing, click-through overlay window', () => {
     const { overlay } = setup();
 
@@ -103,6 +115,7 @@ describe('createSuggestionOverlay', () => {
     expect(BrowserWindow).toHaveBeenCalledWith(
       expect.objectContaining({
         transparent: true,
+        backgroundColor: '#00000000',
         frame: false,
         alwaysOnTop: true,
         hasShadow: false,
@@ -152,6 +165,30 @@ describe('createSuggestionOverlay', () => {
       forward: true,
     });
     expect(overlay.isInteractive()).toBe(false);
+  });
+
+  it('uses the captured display for normalized targets without forwarding image paths', () => {
+    const { overlay } = setup();
+    const { screen } = jest.requireMock('electron');
+    const secondary = {
+      id: 57,
+      bounds: { x: -1200, y: 0, width: 1200, height: 900 },
+      workArea: { x: -1200, y: 0, width: 1200, height: 900 },
+      scaleFactor: 2,
+    };
+    const spy = jest.spyOn(screen, 'getAllDisplays')
+      .mockReturnValueOnce([screen.getPrimaryDisplay(), secondary]);
+    const image = '/test/2_monitor-display_id-57_index-1_current_reference.jpg';
+    const layout = overlay.showOverlay({
+      title: 'Tip', message: 'Use this control',
+      target: { anchor: { x: 0.25, y: 0.5, normalized: true } },
+    }, image);
+    const win = (BrowserWindow as unknown as jest.Mock).mock.results[0].value;
+    win.webContents.listeners.get('did-finish-load')();
+    expect(layout.displayId).toBe(57);
+    expect(layout.connector?.from).toEqual({ x: 300, y: 450 });
+    expect(JSON.stringify(win.webContents.send.mock.calls)).not.toContain(image);
+    spy.mockRestore();
   });
 
   it('writes directly to system clipboard via suggestion-overlay-copy IPC', () => {

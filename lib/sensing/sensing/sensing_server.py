@@ -231,6 +231,8 @@ _judge_enabled: bool = False
 # Always-on, time-driven observation tick (decoupled from action accumulation).
 observer_ticker_task: asyncio.Task | None = None
 _observer_ticker_wake_event: asyncio.Event | None = None
+_observer_ticks = 0
+_observer_requests = 0
 _timing_config: TimingIntervalsConfig = TimingIntervalsConfig()
 _timing_config_store: TimingConfigStore = TimingConfigStore()
 _timing_config_lock = asyncio.Lock()
@@ -308,6 +310,8 @@ async def screen_history_status():
     return {
         "enabled": history is not None,
         "observer_enabled": screen.observer_enabled,
+        "observer_ticks": _observer_ticks,
+        "observer_requests": _observer_requests,
         "capture": {
             **(capture.status() if capture is not None else {"backend": "mss"}),
             "running": screen._task is not None and not screen._task.done(),
@@ -962,9 +966,11 @@ async def _observer_ticker(interval_seconds: float | None = None) -> None:
     timestamp) even though it logs almost no action segments, which is exactly
     why a time-driven tick catches it where the action path does not.
     """
-    global _observer_ticker_wake_event
+    global _observer_ticker_wake_event, _observer_ticks, _observer_requests
     wake_event = asyncio.Event()
     _observer_ticker_wake_event = wake_event
+    pending: asyncio.Task | None = None
+    last_revision: int | None = None
 
     def _current_interval() -> float:
         return (
@@ -978,16 +984,33 @@ async def _observer_ticker(interval_seconds: float | None = None) -> None:
         f"Observer ticker started (interval={initial_interval}s, "
         f"activity_window={max(initial_interval * 2, initial_interval + 5.0)}s)"
     )
+    loop = asyncio.get_running_loop()
+    next_tick = loop.time() + initial_interval
     while True:
         try:
             current_interval = _current_interval()
             wake_event.clear()
             try:
-                await asyncio.wait_for(wake_event.wait(), timeout=current_interval)
+                await asyncio.wait_for(wake_event.wait(), timeout=max(0, next_tick - loop.time()))
                 # Woken by a live timing config update — restart wait with new interval.
+                next_tick = loop.time() + _current_interval()
+                last_revision = None
                 continue
             except TimeoutError:
                 pass
+            # Check on the clock, not interval + model latency. Never enqueue
+            # screenshots while the previous periodic observation is running.
+            next_tick += current_interval
+            if next_tick <= loop.time():
+                next_tick = loop.time() + current_interval
+            _observer_ticks += 1
+            if pending is not None:
+                if not pending.done():
+                    continue
+                finished, pending = pending, None
+                if not finished.cancelled():
+                    finished.result()
+                del finished
             if (
                 screen is None
                 or streamer is None
@@ -995,23 +1018,37 @@ async def _observer_ticker(interval_seconds: float | None = None) -> None:
                 or screen.is_sensing_paused()
                 or screen._skip()
             ):
+                last_revision = None
                 continue
             ai_proc = _get_ai_processor()
             if ai_proc is None:
                 continue
             # Skip when the user has been idle — the pause path handles that.
             activity_window = max(current_interval * 2, current_interval + 5.0)
-            if time.time() - screen.get_last_active_click_time() > activity_window:
+            idle = screen.seconds_since_activity()
+            if idle > activity_window:
+                last_revision = None
+                continue
+            revision = getattr(screen, "visual_revision", None)
+            if revision is not None and revision == last_revision and idle >= current_interval:
                 continue
             image_path, timestamp = await screen._inspect()
             if not image_path:
                 continue
-            await streamer.generate_observation(
-                type="snapshot", image_path=image_path, timestamp=timestamp
+            last_revision = revision
+            _observer_requests += 1
+            pending = asyncio.create_task(
+                streamer.generate_observation(
+                    type="snapshot", image_path=image_path, timestamp=timestamp
+                )
             )
         except asyncio.CancelledError:
+            if pending is not None:
+                pending.cancel()
+                await asyncio.gather(pending, return_exceptions=True)
             break
         except Exception as e:
+            last_revision = None
             logger.debug(f"Observer ticker tick failed: {e}")
 
 
@@ -1196,7 +1233,7 @@ async def main_async(
     startup_fallback_data = TimingIntervalsConfig().model_dump()
     if 2.0 <= check_interval <= 300.0:
         startup_fallback_data["streamer_check_interval_seconds"] = check_interval
-    if 5.0 <= observer_interval_seconds <= 600.0:
+    if 1.0 <= observer_interval_seconds <= 600.0:
         startup_fallback_data["observer_interval_seconds"] = observer_interval_seconds
     startup_timing = _timing_config_store.load(
         fallback=TimingIntervalsConfig.model_validate(startup_fallback_data)

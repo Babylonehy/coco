@@ -157,43 +157,30 @@ describe('ObservationBubble controls', () => {
     expect(screen.queryByText(help)).not.toBeInTheDocument();
   });
 
-  it('allows an accidental suggestion rating to be corrected', () => {
+  it('records the rating before closing without an extra dismissal', () => {
     const sendMessage = jest.fn();
+    const onRated = jest.fn();
+    const onDismiss = jest.fn();
     (window as any).electron = { ipcRenderer: { sendMessage } };
     render(
       <ObservationBubble
         bubble={{
-          observationId: 'obs-1',
-          status: 'progress',
-          phrase: 'Preparing a summary',
+          observationId: 'obs-1', status: 'progress', phrase: 'Preparing a summary',
           fadingOut: false,
           suggestion: {
-            kind: 'content',
-            title: 'Research summary',
-            body: 'A copy-ready summary.',
-            copyText: 'A copy-ready summary.',
+            kind: 'content', title: 'Research summary', body: 'Summary', copyText: 'Summary',
           },
         }}
+        onRated={onRated}
+        onDismiss={onDismiss}
       />,
     );
-
-    const good = screen.getByRole('button', { name: 'Good suggestion' });
-    const bad = screen.getByRole('button', { name: 'Not helpful' });
-    fireEvent.click(good);
-    expect(good).toHaveAttribute('aria-pressed', 'true');
-    expect(bad).toHaveAttribute('aria-pressed', 'false');
-
-    fireEvent.click(bad);
-    expect(good).toHaveAttribute('aria-pressed', 'false');
-    expect(bad).toHaveAttribute('aria-pressed', 'true');
-    expect(sendMessage).toHaveBeenCalledWith(
-      'training-feedback',
-      expect.objectContaining({
-        kind: 'thumbs_down',
-        previous_kind: 'thumbs_up',
-        observation_id: 'obs-1',
-      }),
-    );
+    fireEvent.click(screen.getByRole('button', { name: 'Not helpful' }));
+    expect(sendMessage).toHaveBeenCalledWith('training-feedback',
+      expect.objectContaining({ kind: 'thumbs_down', previous_kind: null, observation_id: 'obs-1' }));
+    expect(onRated).toHaveBeenCalledTimes(1);
+    expect(onDismiss).not.toHaveBeenCalled();
+    expect(sendMessage.mock.invocationCallOrder[1]).toBeLessThan(onRated.mock.invocationCallOrder[0]);
   });
 
   it('offers only Run with Coco for delegation', () => {

@@ -72,7 +72,7 @@ it('does not let a replaced bubble deliver stale content or clear the current wi
   const { controller } = setup();
   controller.showNotification({ message: 'First', actionLabel: 'Open' });
   const first = (BrowserWindow as unknown as jest.Mock).mock.results[0].value;
-  controller.showNotification({ message: 'Second', actionLabel: 'Open' });
+  controller.showNotification({ message: 'Second', actionLabel: 'Open', observationId: 'obs-2' });
   const second = (BrowserWindow as unknown as jest.Mock).mock.results[1].value;
   first.listeners.get('ready-to-show')();
   first.listeners.get('closed')();
@@ -82,6 +82,8 @@ it('does not let a replaced bubble deliver stale content or clear the current wi
     'notification',
     expect.objectContaining({ message: 'Second' }),
   );
-  controller.dismissNotification();
+  controller.dismissForObservation('obs-1');
+  expect(second.destroy).not.toHaveBeenCalled();
+  controller.dismissForObservation('obs-2');
   expect(second.destroy).toHaveBeenCalledTimes(1);
 });

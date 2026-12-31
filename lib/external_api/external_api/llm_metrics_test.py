@@ -176,6 +176,27 @@ def test_chat_completion_forwards_native_tools(monkeypatch):
     assert captured["tool_choice"] == "auto"
 
 
+def test_prompt_to_text_forwards_label_revision_options(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def complete(messages: list, **kwargs: object) -> tuple[LiteLLMMessage, dict]:
+        assert kwargs["max_tokens"] == 2048
+        assert kwargs["reasoning_effort"] == "none"
+        return LiteLLMMessage(role="assistant", content=[TextContent(text="ok")]), {}
+
+    monkeypatch.setattr(llm, "chat_completion", complete)
+    assert (
+        llm.prompt_to_text(
+            "openai/test-model",
+            "System",
+            "Revise",
+            max_tokens=2048,
+            reasoning_effort="none",
+        )
+        == "ok"
+    )
+
+
 def test_prompt_to_text_with_metrics_propagates_tokens_and_latency(monkeypatch):
     _fake_clock(monkeypatch, start_time=42.0, end_time=42.333)
 

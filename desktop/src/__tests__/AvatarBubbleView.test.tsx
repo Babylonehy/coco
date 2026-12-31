@@ -30,6 +30,20 @@ const stuckBubble = {
 };
 
 describe('AvatarBubbleView', () => {
+  it.each(['Good suggestion', 'Not helpful'])('removes the rated bubble on %s', (name) => {
+    const { sendMessage, showBubble } = setup();
+    expect(sendMessage).toHaveBeenCalledWith('avatar-bubble-ready');
+    showBubble({
+      ...stuckBubble,
+      suggestion: { kind: 'content', title: 'Title', body: 'Text', copyText: 'Text' },
+    });
+    fireEvent.click(screen.getByRole('button', { name }));
+    expect(screen.queryByRole('button', { name })).toBeNull();
+    expect(sendMessage).toHaveBeenCalledWith('activity-support-rated',
+      expect.objectContaining({ observationId: 'obs-1', surface: 'bubble' }));
+    expect(sendMessage).not.toHaveBeenCalledWith('avatar-bubble-event', 'dismiss');
+  });
+
   it('draws the bubble main sends and reports its size', () => {
     const { sendMessage, showBubble } = setup();
     showBubble(stuckBubble);
@@ -43,7 +57,9 @@ describe('AvatarBubbleView', () => {
   it('sends clicks to the avatar renderer', () => {
     const { sendMessage, showBubble } = setup();
     showBubble(stuckBubble);
-    fireEvent.click(screen.getByRole('button', { name: 'Help me with this' }));
+    const preview = screen.getByRole('button', { name: 'See suggestion' });
+    expect(preview.closest('.observation-bubble')).toHaveClass('floating-suggestion');
+    fireEvent.click(preview);
     expect(sendMessage).toHaveBeenCalledWith('avatar-bubble-event', 'help');
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
     expect(sendMessage).toHaveBeenCalledWith('avatar-bubble-event', 'dismiss');

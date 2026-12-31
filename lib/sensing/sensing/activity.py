@@ -47,12 +47,20 @@ class SensingActivityMonitor:
         self._display_is_asleep = display_is_asleep
         self._clock = clock
         self._last_local_activity = clock()
+        self._last_system_activity: float | None = None
         self._paused = False
         self.reason: str | None = None
 
     @property
     def paused(self) -> bool:
         return self._paused
+
+    @property
+    def system_idle_seconds(self) -> float | None:
+        """Age the last platform sample even when the capture loop stalls."""
+        if self._last_system_activity is None:
+            return None
+        return max(0.0, self._clock() - self._last_system_activity)
 
     def note_activity(self) -> bool:
         """Record input and return True when it wakes a paused monitor."""
@@ -77,7 +85,10 @@ class SensingActivityMonitor:
         try:
             idle_for = self._idle_seconds()
         except Exception:
+            self._last_system_activity = None
             idle_for = self._clock() - self._last_local_activity
+        else:
+            self._last_system_activity = self._clock() - idle_for
 
         if self.idle_timeout_seconds > 0 and idle_for >= self.idle_timeout_seconds:
             self._paused = True

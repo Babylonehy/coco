@@ -85,7 +85,7 @@ function PetView() {
   const bubbleHoverRef = useRef(false);
   const holdMsRef = useRef(HOLD_MS);
   // Once the user reveals a suggestion ("Help me with this"), the bubble is
-  // pinned: it never auto-hides and can only be closed with the × button.
+  // pinned until the user rates or closes it.
   const bubblePinnedRef = useRef(false);
 
   // Status of the previous observation, to tell a calm status that just
@@ -113,7 +113,7 @@ function PetView() {
     holdMsRef.current = holdMs;
     if (hideTimer.current) clearTimeout(hideTimer.current);
     if (fadeTimer.current) clearTimeout(fadeTimer.current);
-    if (bubblePinnedRef.current) return; // pinned suggestion — stays until ×
+    if (bubblePinnedRef.current) return;
     if (bubbleHoverRef.current) return; // paused — re-armed on mouse leave
     hideTimer.current = setTimeout(() => {
       setBubble((b) => (b ? { ...b, fadingOut: true } : null));
@@ -175,15 +175,7 @@ function PetView() {
   }, []);
 
   const sleepingRef = useRef(false);
-  const applySleepMode = useCallback((sleeping: boolean) => {
-    sleepingRef.current = sleeping;
-    setCocoSleeping(sleeping);
-    if (
-      !sleeping ||
-      bubbleRef.current?.agentReply ||
-      bubbleRef.current?.agentWorking
-    )
-      return;
+  const clearBubble = useCallback(() => {
     if (hideTimer.current) clearTimeout(hideTimer.current);
     if (fadeTimer.current) clearTimeout(fadeTimer.current);
     if (pulseTimer.current) clearTimeout(pulseTimer.current);
@@ -193,6 +185,27 @@ function PetView() {
     setPulse(null);
     setMood('idle');
   }, []);
+
+  useEffect(() => {
+    const remove = window.electron?.ipcRenderer.on(
+      'activity-support-rated',
+      (value: unknown) => {
+        const id = (value as { observationId?: string } | undefined)?.observationId;
+        if (id && bubbleRef.current?.observationId === id) clearBubble();
+      },
+    );
+    return () => {
+      if (typeof remove === 'function') remove();
+    };
+  }, [clearBubble]);
+
+  const applySleepMode = useCallback((sleeping: boolean) => {
+    sleepingRef.current = sleeping;
+    setCocoSleeping(sleeping);
+    if (sleeping && !bubbleRef.current?.agentReply && !bubbleRef.current?.agentWorking) {
+      clearBubble();
+    }
+  }, [clearBubble]);
 
   useEffect(() => subscribeCocoSleepMode(applySleepMode), [applySleepMode]);
 

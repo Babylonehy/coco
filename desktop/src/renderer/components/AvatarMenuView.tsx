@@ -30,7 +30,7 @@ export default function AvatarMenuView() {
 
   useEffect(() => subscribeCocoSleepMode(setCocoSleeping), []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const ipc = window.electron?.ipcRenderer;
     const removeOpen = ipc?.on('avatar-menu-open', (value: unknown) => {
       setBelow((value as { below?: boolean } | undefined)?.below === true);

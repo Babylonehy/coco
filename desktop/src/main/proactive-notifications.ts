@@ -21,6 +21,7 @@ interface Dependencies {
 }
 export default function createProactiveNotifications(deps: Dependencies) {
   let notificationWindow: BrowserWindow | null = null;
+  let notificationObservationId: string | undefined;
   let notificationHovered = false;
   let proactiveSuggestionOpen = false;
   let avatarInvite: { inviteId: string; taskLabel: string } | null = null;
@@ -110,6 +111,7 @@ export default function createProactiveNotifications(deps: Dependencies) {
     notificationHovered = false;
     proactiveSuggestionOpen = false;
     notificationWindow?.destroy();
+    notificationObservationId = payload.observationId;
 
     const { workArea } = screen.getPrimaryDisplay();
     const x = workArea.x + workArea.width - NOTIF_WIDTH - 16;
@@ -124,6 +126,7 @@ export default function createProactiveNotifications(deps: Dependencies) {
       width: NOTIF_WIDTH,
       height: payload.notifType === 'daily-summary' ? Math.min(340, workArea.height - 32) : NOTIF_HEIGHT,
       transparent: true,
+      hasShadow: false,
       frame: false,
       alwaysOnTop: true,
       resizable: adjustable,
@@ -152,6 +155,7 @@ export default function createProactiveNotifications(deps: Dependencies) {
     window.on('closed', () => {
       if (window !== notificationWindow) return;
       notificationWindow = null;
+      notificationObservationId = undefined;
       notificationHovered = false;
       proactiveSuggestionOpen = false;
     });
@@ -320,6 +324,9 @@ export default function createProactiveNotifications(deps: Dependencies) {
   }
   return {
     showNotification,
+    dismissForObservation: (id: string) => {
+      if (id && notificationObservationId === id) notificationWindow?.destroy();
+    },
     dismissNotification: () => {
       notificationHovered = false;
       notificationWindow?.destroy();

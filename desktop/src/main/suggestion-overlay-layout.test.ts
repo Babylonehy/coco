@@ -81,7 +81,9 @@ describe('computeOverlayLayout', () => {
     expect(layout.card.x).toBe(200 + 240 + DEFAULT_OVERLAY_GAP);
     expect(layout.connector).not.toBeNull();
     expect(layout.connector!.from.x).toBe(440);
-    expect(layout.connector!.to.x).toBe(layout.card.x);
+    expect(layout.connector!.to.x).toBe(layout.card.x - 6);
+    expect(layout.connector!.elbow!.x).toBeGreaterThan(440);
+    expect(layout.connector!.elbow!.x).toBeLessThan(layout.connector!.to.x);
   });
 
   it('maps targets on a secondary display with negative x coordinates and clamps inside workArea', () => {
@@ -111,6 +113,8 @@ describe('computeOverlayLayout', () => {
     });
     // Near right edge -> switches to left side
     expect(layout.placement).toBe('left');
+    expect(layout.connector!.from.x).toBe(1060);
+    expect(layout.connector!.to.x).toBeLessThan(1060);
     expect(layout.card.x + layout.card.width).toBeLessThanOrEqual(
       leftSecondaryDisplay.workArea.width - DEFAULT_OVERLAY_MARGIN,
     );
@@ -198,7 +202,45 @@ describe('computeOverlayLayout', () => {
     expect(layout.isFallback).toBe(false);
     expect(layout.targetRect).toBeNull();
     expect(layout.anchor).toEqual({ x: 144, y: 450 });
-    expect(layout.connector).not.toBeNull();
+    expect(layout.connector?.from).toEqual(layout.anchor);
+  });
+
+  it.each([
+    [100, 'bottom', 140],
+    [750, 'top', 750],
+  ] as const)('keeps the arrow on the nearest vertical edge at y=%i', (y, side, tipY) => {
+    const layout = computeOverlayLayout(
+      { target_rect: { x: 120, y, width: 1200, height: 40 } },
+      [primaryDisplay],
+      primaryDisplay,
+    );
+    expect(layout.placement).toBe(side);
+    expect(layout.connector?.from).toEqual({ x: 720, y: tipY });
+    expect(layout.connector?.to.y).toBe(
+      side === 'bottom' ? layout.card.y : layout.card.y + layout.card.height,
+    );
+  });
+
+  it('omits a reversed arrow when the target fills the work area', () => {
+    const layout = computeOverlayLayout(
+      { target_rect: primaryDisplay.workArea },
+      [primaryDisplay],
+      primaryDisplay,
+    );
+    expect(layout.connector).toBeNull();
+  });
+
+  it('does not point to an arbitrary edge for out-of-range model coordinates', () => {
+    const layout = computeOverlayLayout(
+      {
+        target_rect: { x: 0.8, y: 0.2, width: 0.4, height: 0.1, normalized: true },
+        anchor: { x: 455, y: 201, coordinate_space: 'normalized' },
+      },
+      [primaryDisplay],
+      primaryDisplay,
+    );
+    expect(layout.isFallback).toBe(true);
+    expect(layout.connector).toBeNull();
   });
 });
 

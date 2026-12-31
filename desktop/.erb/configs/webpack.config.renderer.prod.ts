@@ -65,6 +65,14 @@ const configuration: webpack.Configuration = {
         type: 'asset/resource',
       },
       // Images
+      // Bound decoded macOS pet textures without changing the source artwork.
+      {
+        test: /[\\/](?:pet|sleep|tool|wait|write)\d+\.png$/,
+        include: path.join(webpackPaths.rootPath, 'assets'),
+        use: process.platform === 'darwin'
+          ? [path.join(webpackPaths.rootPath, 'scripts/pet-texture-loader.cjs')]
+          : [],
+      },
       {
         test: /\.(png|jpg|jpeg|gif)$/i,
         type: 'asset/resource',

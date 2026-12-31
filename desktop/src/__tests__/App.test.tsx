@@ -643,6 +643,10 @@ it('previews the actual support before revealing it, with a neutral label', () =
   const bubble = lastBubbleState(sendMessage);
   expect(bubble.phrase).toBe('Use a pivot table to summarize sales by region');
   expect(bubble.suggestion).toBeUndefined();
+  act(() => listeners.get('activity-support-rated')?.({ observationId: 'earlier' }));
+  expect(lastBubbleState(sendMessage)).toBe(bubble);
+  act(() => listeners.get('activity-support-rated')?.({ observationId: 'preview' }));
+  expect(lastBubbleState(sendMessage)).toBeNull();
   app.unmount();
   render(<ObservationBubble bubble={bubble} onHelpMe={jest.fn()} />);
   expect(screen.getByText('Support available')).toBeInTheDocument();

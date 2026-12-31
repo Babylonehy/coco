@@ -1,11 +1,18 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const YAML = require('yaml');
+const { isFixedId } = require('../../scripts/fixed-signing.cjs');
 
 // CI signs a --dir build and creates installers from it after notarization.
 // electron-builder skips app-update.yml for --dir, so write it before signing.
 module.exports = async function afterPack(context) {
   if (context.electronPlatformName !== 'darwin') return;
+  const { id } = context.packager.appInfo;
+  if (isFixedId(id)) {
+    const resources = context.packager.getResourcesDir(context.appOutDir);
+    await fs.writeFile(path.join(resources, 'coco-fixed-local'), id + '\n');
+    return;
+  }
   const { publish } = context.packager.config;
   if (publish?.provider !== 'github') return;
   const resources = context.packager.getResourcesDir(context.appOutDir);

@@ -4,11 +4,13 @@ import json
 import queue
 import sys
 import threading
+import weakref
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from PIL import Image
+from screen_history import bridge
 from screen_history.bridge import HistoryFrame, ScreenHistory, encode_frames
 from screen_history.worker import frame_iterator, read_groups, run
 
@@ -21,10 +23,10 @@ def frame(timestamp=1234.5, monitor="display-A", color=(20, 40, 60)):
     )
 
 
-def test_enabled_by_default_and_command_is_not_shell_parsed(monkeypatch, tmp_path):
+def test_opt_in_and_command_is_not_shell_parsed(monkeypatch, tmp_path):
     monkeypatch.delenv("COCO_SCREEN_HISTORY_ENABLED", raising=False)
     monkeypatch.delenv("COCO_SCREEN_HISTORY_COMMAND", raising=False)
-    assert ScreenHistory.from_env() is not None
+    assert ScreenHistory.from_env() is None
     monkeypatch.setenv("COCO_SCREEN_HISTORY_ENABLED", "0")
     assert ScreenHistory.from_env() is None
     monkeypatch.setenv("COCO_SCREEN_HISTORY_ENABLED", "1")
@@ -98,6 +100,19 @@ def test_roundtrip_owns_images_and_preserves_display_identity(tmp_path):
     assert [item[4] for item in second] == ["2", "1"]
 
 
+def test_portrait_frame_is_bounded_and_released_during_idle(tmp_path: Path) -> None:
+    pending: queue.Queue[bytes] = queue.Queue(maxsize=1)
+    source = SimpleNamespace(width=640, height=2560, rgb=bytes(640 * 2560 * 3))
+    pending.put(encode_frames([HistoryFrame(source, 1.0, "portrait")]))
+    iterator = frame_iterator(pending, threading.Event(), tmp_path)
+    group = next(iterator)
+    assert group[0][0].size == (320, 1280)
+    image = weakref.ref(group[0][0])
+    del group
+    assert next(iterator) is None
+    assert image() is None
+
+
 def test_reader_bounds_startup_backlog_and_reports_eof():
     pending = queue.Queue(maxsize=1)
     ended = threading.Event()
@@ -141,6 +156,76 @@ def test_bridge_delivers_frames_to_separate_process_and_stops_on_eof(tmp_path):
         assert history._process.returncode == 0
 
     asyncio.run(scenario())
+
+
+@pytest.mark.asyncio
+async def test_only_sustained_memory_pressure_stops_indexing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    history = ScreenHistory(tmp_path, [sys.executable])
+    high = bridge.MEMORY_BUDGET_BYTES + 1
+    samples = iter([high, high, 0, high, None, high, high, high])
+    monkeypatch.setattr(bridge, "footprint_bytes", lambda pid: next(samples))
+    monkeypatch.setattr(bridge, "SAMPLE_SECONDS", 0)
+    with pytest.raises(MemoryError, match="memory budget"):
+        await history._watch_memory(1)
+    assert list(samples) == []
+
+
+@pytest.mark.asyncio
+async def test_idle_reaps_worker_and_search_can_wake_it(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(bridge, "IDLE_RELEASE_SECONDS", 0.05)
+    receiver = (
+        "import json, sys\n"
+        "for line in sys.stdin.buffer:\n"
+        "    data = json.loads(line)\n"
+        "    if isinstance(data, dict):\n"
+        "        sys.stdout.write(json.dumps(dict(id=data['id'], result=dict(ok=True))) + '\\n')\n"
+        "        sys.stdout.flush()\n"
+    )
+    history = ScreenHistory(tmp_path, [sys.executable, "-c", receiver], interval=0.01)
+    history.submit([frame()])
+    await asyncio.wait_for(history._task, timeout=6)
+    assert history.status()["idle"]
+    assert history._process.returncode == 0
+    old = history._process
+    try:
+        assert await history.search({"query": "test"}) == {"ok": True}
+        assert history._process is not old
+        assert not history._queries
+    finally:
+        await history.stop()
+    assert history._process.returncode == 0
+    history.submit([frame(2)])
+    assert not history.status()["running"]
+    assert history._queue.empty()
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS footprint guard")
+async def test_memory_guard_reaps_blocked_child_without_relaunching(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Lower the budget instead of allocating several GiB in a test.
+    monkeypatch.setattr(bridge, "MEMORY_BUDGET_BYTES", 8 * 1024**2)
+    monkeypatch.setattr(bridge, "SAMPLE_SECONDS", 0.05)
+    receiver = "import sys; data = bytearray(24 * 1024**2); sys.stdin.buffer.read()"
+    history = ScreenHistory(tmp_path, [sys.executable, "-c", receiver])
+    history.submit([frame()])
+    await asyncio.wait_for(history._task, timeout=8)
+    assert history._process.returncode == 0
+    status = json.loads((tmp_path / "worker-status.json").read_text())
+    assert status["state"] == "error"
+    assert "memory budget" in status["error"]
+    history._last_sample -= history.interval
+    history.submit([frame(2)])
+    assert history._queue.empty()
+    assert not history.status()["running"]
 
 
 def test_worker_failure_disables_submission_without_raising_in_sensing(tmp_path):

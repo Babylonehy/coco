@@ -19,7 +19,7 @@ export default class ScreenHistorySettings {
       // An unreadable saved choice must not silently re-enable collection.
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return false;
       return ['1', 'true', 'yes', 'on'].includes(
-        (this.environment() ?? '1').trim().toLowerCase(),
+        (this.environment() ?? '0').trim().toLowerCase(),
       );
     }
   }

@@ -226,6 +226,8 @@ const ensureDefaultWorkspaceExists = () => {
 let installUpdateAfterShutdown = false;
 const desktopAppUpdater = new DesktopAppUpdater({
   updater: autoUpdater, logger: log, isPackaged: app.isPackaged,
+  localBuild: process.platform === 'darwin' && app.isPackaged &&
+    fs.existsSync(path.join(process.resourcesPath, 'coco-fixed-local')),
   platform: process.platform, currentVersion: () => app.getVersion(),
   requestRestartAndInstall: () => { installUpdateAfterShutdown = true; app.quit(); },
 });
@@ -245,6 +247,7 @@ let avatarMenuWindow: BrowserWindow | null = null;
 // Menu content size, reported by its renderer once laid out.
 let avatarMenuSize = { width: 0, height: 0 };
 let avatarMenuOpen = false;
+let avatarMenuRequested = false;
 let avatarMenuClosedAt = 0;
 // Transparent room around the menu for its drop shadow; matches the padding of
 // .avatar-menu-view.
@@ -268,6 +271,20 @@ const AVATAR_HISTORY_PADDING = 24;
 // Whether Coco is being dragged; a drag ends this long after its last move.
 let avatarDragging = false;
 let avatarDragEndTimer: ReturnType<typeof setTimeout> | null = null;
+// Keep quick reopens responsive, then release hidden child renderers and GPU
+// surfaces. Conversation state stays in the chat window after its first use.
+const idleCompanions = new Map<BrowserWindow, ReturnType<typeof setTimeout>>();
+function retainCompanion(win: BrowserWindow) {
+  clearTimeout(idleCompanions.get(win));
+  idleCompanions.delete(win);
+}
+function releaseCompanion(win: BrowserWindow) {
+  retainCompanion(win);
+  idleCompanions.set(win, setTimeout(() => {
+    idleCompanions.delete(win);
+    if (!win.isDestroyed() && !win.isVisible()) win.destroy();
+  }, 30_000));
+}
 const AVATAR_DRAG_END_MS = 150;
 let chatWindow: BrowserWindow | null = null;
 let imagePreviewWindow: BrowserWindow | null = null;
@@ -394,6 +411,8 @@ const setWakeWordCapturePaused = (paused: boolean): void => {
 // renderer announces it is ready.
 let pendingHotkeyCaptures: string[] = [];
 let hotkeyRendererReady = false;
+let pendingChatSeed: ChatSeed | undefined;
+let pendingChatSettings = false;
 
 // Deliver any buffered hot-key captures to the chat renderer. No-op until the
 // renderer has signalled readiness — that handshake is what makes delivery
@@ -851,6 +870,8 @@ const avatarMenuBounds = () => {
 };
 
 function closeAvatarMenu(): void {
+  if (avatarMenuRequested && avatarMenuWindow) releaseCompanion(avatarMenuWindow);
+  avatarMenuRequested = false;
   if (!avatarMenuOpen) return;
   avatarMenuOpen = false;
   avatarMenuClosedAt = Date.now();
@@ -858,6 +879,7 @@ function closeAvatarMenu(): void {
     avatarMenuWindow.setOpacity(0);
     avatarMenuWindow.hide();
     avatarMenuWindow.webContents.send('avatar-menu-closed');
+    releaseCompanion(avatarMenuWindow);
   }
   avatarWindow?.webContents.send('avatar-menu-visibility', { open: false });
 }
@@ -870,21 +892,21 @@ function repositionAvatarMenu(): void {
 }
 
 function openAvatarMenu(): void {
-  if (avatarMenuOpen) {
+  if (avatarMenuOpen || avatarMenuRequested) {
     closeAvatarMenu();
     return;
   }
   // The click that closed the menu (by blurring it) must not reopen it.
   if (Date.now() - avatarMenuClosedAt < 300) return;
-  const placement = avatarMenuBounds();
-  if (
-    !placement ||
-    !avatarMenuWindow ||
-    avatarMenuWindow.isDestroyed() ||
-    avatarMenuSize.height === 0
-  ) {
+  createAvatarMenuWindow();
+  if (!avatarMenuWindow || avatarMenuWindow.isDestroyed()) return;
+  retainCompanion(avatarMenuWindow);
+  if (!avatarMenuSize.height) {
+    avatarMenuRequested = true;
     return;
   }
+  const placement = avatarMenuBounds();
+  if (!placement) return;
   closeAvatarHistory();
   avatarMenuOpen = true;
   avatarMenuWindow.setOpacity(0);
@@ -928,7 +950,9 @@ const createAvatarMenuWindow = () => {
   // Clicking anywhere else closes the menu, like a native one.
   avatarMenuWindow.on('blur', () => closeAvatarMenu());
   avatarMenuWindow.on('closed', () => {
+    if (avatarMenuWindow) retainCompanion(avatarMenuWindow);
     avatarMenuWindow = null;
+    avatarMenuRequested = false;
     avatarMenuOpen = false;
     avatarMenuSize = { width: 0, height: 0 };
   });
@@ -962,6 +986,11 @@ ipcMain.on(
     const height = Number(size?.height);
     if (!(width > 0 && height > 0)) return;
     avatarMenuSize = { width: Math.ceil(width), height: Math.ceil(height) };
+    if (avatarMenuRequested) {
+      avatarMenuRequested = false;
+      openAvatarMenu();
+      return;
+    }
     // Content grew or shrank while open (e.g. a Hide error): keep it in place.
     repositionAvatarMenu();
   },
@@ -1084,27 +1113,21 @@ const createAvatarBubbleWindow = () => {
   avatarBubbleWindow.loadURL(
     `${resolveHtmlPath('index.html')}?view=avatar-bubble`,
   );
-  // A reloaded renderer needs the current bubble again.
-  avatarBubbleWindow.webContents.on('did-finish-load', () => {
-    avatarBubbleWindow?.webContents.send('avatar-bubble-state', {
-      bubble: avatarBubbleState,
-    });
-  });
   avatarBubbleWindow.on('closed', () => {
+    if (avatarBubbleWindow) retainCompanion(avatarBubbleWindow);
     avatarBubbleWindow = null;
     avatarBubbleCardSize = { width: 0, height: 0 };
   });
 };
 
-// The avatar renderer's bubble changed (null when it went away).
-ipcMain.removeAllListeners('avatar-bubble-state');
-ipcMain.on('avatar-bubble-state', (event, payload: { bubble?: unknown }) => {
-  if (event.sender !== avatarWindow?.webContents) return;
-  avatarBubbleState = payload?.bubble ?? null;
+function sendAvatarBubbleState() {
   if (!avatarBubbleWindow || avatarBubbleWindow.isDestroyed()) return;
   if (!avatarBubbleState) {
     hideAvatarBubble();
+    releaseCompanion(avatarBubbleWindow);
     avatarBubbleCardSize = { width: 0, height: 0 };
+  } else {
+    retainCompanion(avatarBubbleWindow);
   }
   const { workArea } = screen.getDisplayMatching(
     avatarWindow?.getBounds() ?? screen.getPrimaryDisplay().workArea,
@@ -1113,6 +1136,19 @@ ipcMain.on('avatar-bubble-state', (event, payload: { bubble?: unknown }) => {
     bubble: avatarBubbleState,
     maxHeight: avatarBubbleMaxHeight(workArea, AVATAR_BUBBLE_PADDING),
   });
+}
+
+// Replay only the latest state once the renderer has subscribed.
+ipcMain.removeAllListeners('avatar-bubble-ready');
+ipcMain.on('avatar-bubble-ready', (event) => {
+  if (event.sender === avatarBubbleWindow?.webContents) sendAvatarBubbleState();
+});
+ipcMain.removeAllListeners('avatar-bubble-state');
+ipcMain.on('avatar-bubble-state', (event, payload: { bubble?: unknown }) => {
+  if (event.sender !== avatarWindow?.webContents) return;
+  avatarBubbleState = payload?.bubble ?? null;
+  if (avatarBubbleState) createAvatarBubbleWindow();
+  sendAvatarBubbleState();
 });
 
 ipcMain.removeAllListeners('avatar-bubble-size');
@@ -1195,6 +1231,7 @@ function closeAvatarHistory(): void {
     avatarHistoryWindow.hide();
     avatarHistoryWindow.setIgnoreMouseEvents(true, { forward: true });
     avatarHistoryWindow.webContents.send('avatar-history-closed');
+    releaseCompanion(avatarHistoryWindow);
   }
   // The panel brought a hidden Coco along; put it away again.
   if (hideAvatarMode) avatarWindow?.hide();
@@ -1204,6 +1241,9 @@ function openAvatarHistory(): void {
   if (!avatarWindow || avatarWindow.isDestroyed()) createAvatarWindow();
   if (!avatarWindow || avatarWindow.isDestroyed()) return;
   closeAvatarMenu();
+  createAvatarHistoryWindow();
+  if (!avatarHistoryWindow || avatarHistoryWindow.isDestroyed()) return;
+  retainCompanion(avatarHistoryWindow);
   avatarHistoryOpen = true;
   // The panel sits beside Coco, so it brings Coco back in hidden-avatar mode.
   if (!avatarWindow.isVisible()) avatarWindow.show();
@@ -1249,20 +1289,21 @@ const createAvatarHistoryWindow = () => {
   avatarHistoryWindow.loadURL(
     `${resolveHtmlPath('index.html')}?view=avatar-history`,
   );
-  // History asked for before the renderer loaded opens as soon as it has.
-  avatarHistoryWindow.webContents.on('did-finish-load', () => {
-    avatarHistoryReady = true;
-    if (avatarHistoryOpen) {
-      avatarHistoryWindow?.webContents.send('avatar-history-open');
-    }
-  });
   avatarHistoryWindow.on('closed', () => {
+    if (avatarHistoryWindow) retainCompanion(avatarHistoryWindow);
     avatarHistoryWindow = null;
     avatarHistoryReady = false;
     avatarHistoryOpen = false;
     avatarHistoryCardSize = { width: 0, height: 0 };
   });
 };
+
+ipcMain.removeAllListeners('avatar-history-ready');
+ipcMain.on('avatar-history-ready', (event) => {
+  if (event.sender !== avatarHistoryWindow?.webContents) return;
+  avatarHistoryReady = true;
+  if (avatarHistoryOpen) event.sender.send('avatar-history-open');
+});
 
 ipcMain.removeAllListeners('avatar-history-close');
 ipcMain.on('avatar-history-close', (event) => {
@@ -1461,11 +1502,7 @@ const createAvatarWindow = () => {
     openAvatarMenu();
   });
 
-  createAvatarMenuWindow();
-  createAvatarBubbleWindow();
-  createAvatarHistoryWindow();
-
-  // (notification is screen-pinned; no need to reposition on move)
+  // Companion renderers are created by their first open or bubble event.
 };
 
 // ── Chat window (local tutor session) ─────────────────────────────────────────
@@ -1835,10 +1872,16 @@ const createWakeWordCaptureWindow = (): void => {
 
 const syncWakeWordService = (): void => {
   if (!wakeWordService) return;
-  if (!wakeWordEnabled) wakeWordService.stop('disabled');
-  else if (isCocoSleeping() || systemSuspended) {
+  if (!wakeWordEnabled) {
+    wakeWordService.stop('disabled');
+    wakeWordCaptureWindow?.destroy();
+    wakeWordCaptureState = 'stopped';
+  } else if (isCocoSleeping() || systemSuspended) {
     wakeWordService.stop('sleeping');
-  } else wakeWordService.start();
+  } else {
+    createWakeWordCaptureWindow();
+    wakeWordService.start();
+  }
 };
 
 const initializeWakeWordService = (): void => {
@@ -1884,15 +1927,8 @@ const openChatSettings = () => {
   if (!chatWindow || chatWindow.isDestroyed()) return;
 
   showChatPanel();
-  const revealSettings = () => {
-    if (!chatWindow || chatWindow.isDestroyed()) return;
-    chatWindow.webContents.send('open-chat-settings');
-  };
-  if (chatWindow.webContents.isLoadingMainFrame()) {
-    chatWindow.webContents.once('did-finish-load', revealSettings);
-  } else {
-    revealSettings();
-  }
+  if (hotkeyRendererReady) chatWindow.webContents.send('open-chat-settings');
+  else pendingChatSettings = true;
 };
 
 ipcMain.removeAllListeners('open-chat-settings');
@@ -2066,7 +2102,6 @@ const openChatForSession = (
   problemStatement: string,
   seed?: ChatSeed,
 ) => {
-  const alreadyLoaded = chatWindow && !chatWindow.isDestroyed();
   showChatPanel();
   if (!chatWindow) return;
 
@@ -2078,10 +2113,10 @@ const openChatForSession = (
     });
     if (seed) chatWindow?.webContents.send('help-request', seed);
   };
-  if (alreadyLoaded) {
+  if (hotkeyRendererReady) {
     send();
   } else {
-    chatWindow.webContents.once('did-finish-load', () => setTimeout(send, 300));
+    pendingChatSeed = seed;
   }
 };
 
@@ -2653,6 +2688,10 @@ ipcMain.on('hotkey-capture-ready', (event) => {
   if (event.sender !== chatWindow?.webContents) return;
   sendChatSession();
   hotkeyRendererReady = true;
+  if (pendingChatSeed) event.sender.send('help-request', pendingChatSeed);
+  pendingChatSeed = undefined;
+  if (pendingChatSettings) event.sender.send('open-chat-settings');
+  pendingChatSettings = false;
   flushHotkeyCaptures();
 });
 
@@ -4122,6 +4161,13 @@ ipcMain.on('activity-support-rated', (_event, payload) => {
       ? payload.ratedAt
       : Math.floor(Date.now() / 1000),
   );
+  // A spatial tip and a notification or pet preview can share an observation.
+  // The originating window closes itself after dispatching both feedback events.
+  const surface = payload?.surface;
+  if (!['overlay', 'bubble', 'notification'].includes(surface)) return;
+  if (surface !== 'overlay') suggestionOverlay.dismissForObservation(observationId);
+  if (surface !== 'notification') proactive.dismissForObservation(observationId);
+  avatarWindow?.webContents.send('activity-support-rated', { observationId });
 });
 
 // The desktop-avatar toggle is independent from the other editable settings,
@@ -4782,7 +4828,7 @@ function subscribeToObservations() {
                 : undefined,
               suggestion,
               target: spatialTarget,
-            });
+            }, event.image_paths?.at(-1));
             const sensingPort = process.env.SENSING_PORT || '8080';
             axios
               .post(
@@ -4947,9 +4993,6 @@ app
 
     createWindow();
     installDockUpdateMenu(desktopAppUpdater);
-    createWakeWordCaptureWindow();
-    // Keep chat state alive while its panel is closed.
-    createChatWindow();
 
     // Register global shortcut to toggle DevTools (Cmd/Ctrl+Shift+I)
     globalShortcut.register('CommandOrControl+Shift+I', () => {
