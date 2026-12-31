@@ -8,6 +8,11 @@ import rehypeKatex from 'rehype-katex';
 import 'katex/dist/katex.min.css';
 import type { InstantSuggestion } from './observation-types';
 import RatingButtons from './RatingButtons';
+import {
+  SuggestionAction,
+  SuggestionCopy,
+  SuggestionChat,
+} from './SuggestionActions';
 import SuggestionBackdrop from './SuggestionBackdrop';
 import useSuggestionExpiry from './useSuggestionExpiry';
 import {
@@ -373,13 +378,10 @@ export function NotificationBubble({
     />
   ) : null;
   const chatAction = (
-    <button
-      type="button"
-      className="toast-action toast-chat-action"
+    <SuggestionChat
+      run={runWithCoco}
       onClick={runWithCoco ? onRunSuggestion : onChatAboutSuggestion}
-    >
-      {runWithCoco ? 'Run with Coco' : 'Chat with Coco'}
-    </button>
+    />
   );
   const showChatActionInPager =
     isRevealedSuggestion && isFrameworkPager && !isFrameworkOverview;
@@ -400,7 +402,9 @@ export function NotificationBubble({
   return (
     <div
       className={`toast-card${
-        isSuggestionPreview || isRevealedSuggestion ? ' floating-suggestion' : ''
+        isSuggestionPreview || isRevealedSuggestion
+          ? ' floating-suggestion'
+          : ''
       }${isPrompt ? ' toast-card--compact' : ''}${
         isSuggestionPreview ? ' toast-card--suggestion-preview' : ''
       }${isFrameworkOverview ? ' toast-card--framework-overview' : ''}${
@@ -419,26 +423,24 @@ export function NotificationBubble({
         </div>
         <div className="toast-header-actions">
           {adjustable && !isSuggestionPreview && (
-            <button
-              type="button"
+            <SuggestionAction
+              icon={expanded ? 'collapse' : 'expand'}
               className="toast-window-control"
               onClick={onToggleExpanded}
-              aria-label={
-                expanded ? 'Collapse notification' : 'Expand notification'
-              }
-              title={expanded ? 'Collapse' : 'Expand'}
-            >
-              {expanded ? '↙' : '↗'}
-            </button>
+              label={expanded ? 'Collapse notification' : 'Expand notification'}
+            />
           )}
-          <button
-            type="button"
+          <SuggestionAction
+            icon="close"
             className="toast-close"
+            label="Dismiss"
             onClick={onDismiss}
-            aria-label="Dismiss"
-          >
-            ×
-          </button>
+          />
+          {isRevealedSuggestion && !isFrameworkOverview && (
+            <SuggestionCopy
+              text={suggestion.copyText || suggestion.prompt || suggestion.body}
+            />
+          )}
         </div>
       </div>
 
@@ -527,9 +529,17 @@ export function NotificationBubble({
         actionLabel && (
           <div className="toast-footer">
             {footerRating}
-            <button type="button" className="toast-action" onClick={onAction}>
-              {`${actionLabel} →`}
-            </button>
+            {isSuggestionPreview ? (
+              <SuggestionAction
+                icon="next"
+                label={actionLabel + ' →'}
+                onClick={onAction}
+              />
+            ) : (
+              <button type="button" className="toast-action" onClick={onAction}>
+                {actionLabel} →
+              </button>
+            )}
           </div>
         )
       )}
@@ -541,13 +551,11 @@ export function NotificationBubble({
           <div className="toast-pager-start">
             {ratingButtons}
             {showChatActionInPager && (
-              <button
-                type="button"
-                className="toast-framework-arrow"
+              <SuggestionAction
+                icon="back"
+                label="← Why"
                 onClick={() => onFrameworkPageChange?.(0)}
-              >
-                ← Why
-              </button>
+              />
             )}
           </div>
           <div className="toast-framework-page-bars" aria-hidden="true">
@@ -561,15 +569,13 @@ export function NotificationBubble({
           {showChatActionInPager ? (
             chatAction
           ) : (
-            <button
-              type="button"
-              className="toast-framework-arrow"
+            <SuggestionAction
+              icon={frameworkPage === 0 ? 'next' : 'back'}
+              label={frameworkPage === 0 ? 'Show me how →' : '← Why'}
               onClick={() =>
                 onFrameworkPageChange?.(frameworkPage === 0 ? 1 : 0)
               }
-            >
-              {frameworkPage === 0 ? 'Show me how →' : '← Why'}
-            </button>
+            />
           )}
         </div>
       )}

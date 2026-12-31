@@ -1706,15 +1706,54 @@
   }
 }
 
-.floating-suggestion :is(
-  .coco-rating-btn,
-  .suggestion-overlay-dismiss,
-  .bubble-dismiss-btn,
-  .toast-close,
-  .toast-window-control
-):not(:hover):not(.is-selected) {
-  background: #f1f5f9;
-  color: #243b55;
+/* The control keeps a generous hit area without adding another surface. */
+.floating-suggestion button:is(.suggestion-icon, .coco-rating-btn, .toast-window-control, .toast-close, .bubble-dismiss-btn) {
+  -webkit-app-region: no-drag;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  flex: 0 0 28px;
+  background: transparent;
+  color: var(--coco-color-text);
+  border: 0;
+  box-shadow: none;
+  cursor: pointer;
+  opacity: 0.78;
+  transition: opacity 120ms ease, color 120ms ease;
+}
+
+.floating-suggestion button:is(.suggestion-icon, .coco-rating-btn):is(:hover, :focus-visible, .is-selected, [data-action="copied"]) {
+  opacity: 1;
+  color: var(--overlay-title, var(--coco-color-text));
+}
+
+.floating-suggestion button:is(.suggestion-icon, .coco-rating-btn):focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}
+
+.floating-suggestion button.suggestion-icon:disabled {
+  opacity: 0.4;
+  cursor: wait;
+}
+
+.floating-suggestion :is(.toast-footer-rating, .bubble-pager-rating) {
+  margin-right: auto;
+}
+
+.bubble-suggestion-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 4px;
+}
+
+.floating-suggestion > .suggestion-icon,
+.floating-suggestion .bubble-framework-pager > .suggestion-icon:last-child {
+  margin-left: auto;
 }
 
 /* Thumbs up/down (RatingButtons), shared by the pop-up, pet bubble, chat and

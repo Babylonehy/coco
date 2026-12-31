@@ -209,10 +209,10 @@ describe('ObservationBubble controls', () => {
 
     const actions = screen
       .getAllByRole('button')
-      .map((button) => button.textContent);
+      .map((button) => button.getAttribute('aria-label') || button.textContent);
     expect(actions).toContain('Run with Coco');
     expect(actions).not.toContain('Chat with Coco');
-    expect(actions).not.toContain('Copy prompt');
+    expect(actions).toContain('Copy suggestion');
     expect(actions).not.toContain('Open ChatGPT');
     fireEvent.click(screen.getByRole('button', { name: 'Run with Coco' }));
     expect(onRun).toHaveBeenCalledTimes(1);

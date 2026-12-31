@@ -9,6 +9,11 @@ import {
   buildSuggestionExplanation,
 } from './framework-overview';
 import RatingButtons from './RatingButtons';
+import {
+  SuggestionAction,
+  SuggestionCopy,
+  SuggestionChat,
+} from './SuggestionActions';
 import SuggestionBackdrop from './SuggestionBackdrop';
 
 export interface BubbleState {
@@ -232,15 +237,17 @@ export default function ObservationBubble({
         )}
 
         {onDismiss && (
-          <button
-            type="button"
+          <SuggestionAction
+            icon="close"
+            label="Dismiss"
             className="bubble-dismiss-btn"
-            aria-label="Dismiss"
-            title="Dismiss"
             onClick={onDismiss}
-          >
-            ×
-          </button>
+          />
+        )}
+        {suggestion && !isFrameworkOverview && (
+          <SuggestionCopy
+            text={suggestion.copyText || suggestion.prompt || suggestion.body}
+          />
         )}
       </div>
 
@@ -306,20 +313,14 @@ export default function ObservationBubble({
         </div>
       )}
 
-      {suggestion && !isFrameworkOverview && (
-        <div className="bubble-tool-actions">
-          <button
-            type="button"
-            className="bubble-action-btn bubble-chat-action"
+      {suggestion && !isFrameworkPager && (
+        <div className="bubble-suggestion-actions">
+          {ratingButtons}
+          <SuggestionChat
+            run={runWithCoco}
             onClick={runWithCoco ? onRunSuggestion : onChatAboutSuggestion}
-          >
-            {runWithCoco ? 'Run with Coco' : 'Chat with Coco'}
-          </button>
+          />
         </div>
-      )}
-
-      {ratingButtons && !isFrameworkPager && (
-        <div className="bubble-feedback-row">{ratingButtons}</div>
       )}
 
       {isFrameworkPager && (
@@ -335,44 +336,45 @@ export default function ObservationBubble({
               className={`bubble-framework-page-bar${suggestionPage === 1 ? ' is-active' : ''}`}
             />
           </div>
-          <button
-            type="button"
-            className="bubble-framework-arrow"
+          <SuggestionAction
+            icon={isFrameworkOverview ? 'next' : 'back'}
+            label={isFrameworkOverview ? 'Show me how →' : '← Why'}
             onClick={() => setSuggestionPage(suggestionPage === 0 ? 1 : 0)}
-          >
-            {suggestionPage === 0 ? 'Show me how →' : '← Why'}
-          </button>
+          />
+          {!isFrameworkOverview && (
+            <SuggestionChat
+              run={runWithCoco}
+              onClick={runWithCoco ? onRunSuggestion : onChatAboutSuggestion}
+            />
+          )}
         </div>
       )}
 
       {isTier3 && (
-        <button
-          type="button"
-          className="bubble-action-btn"
+        <SuggestionAction
+          icon="chat"
           onClick={onViewConversation}
-        >
-          {bubble.agentWorking
-            ? 'View progress →'
-            : bubble.agentReply
-              ? 'View reply →'
-              : 'View conversation →'}
-        </button>
+          label={
+            bubble.agentWorking
+              ? 'View progress →'
+              : bubble.agentReply
+                ? 'View reply →'
+                : 'View conversation →'
+          }
+        />
       )}
 
       {!isTier3 && !suggestion && showHelpButton && (
-        <button
-          type="button"
-          className={`bubble-action-btn${helpClicked ? ' is-clicked' : ''}`}
+        <SuggestionAction
+          icon="next"
           disabled={helpClicked}
+          label={helpClicked ? 'Opening…' : 'See suggestion'}
           onClick={() => {
             setHelpClicked(true);
             onHelpMe?.();
           }}
-        >
-          {helpClicked ? 'Opening…' : 'See suggestion'}
-        </button>
+        />
       )}
-
 
       <span className="observation-bubble-tail" aria-hidden />
     </div>

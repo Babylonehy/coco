@@ -41,8 +41,8 @@
   position: absolute;
   display: flex;
   flex-direction: column;
-  gap: 7px;
-  padding: 11px 14px 12px;
+  gap: 6px;
+  padding: 12px 16px 9px;
   background: transparent;
   box-sizing: border-box;
   user-select: text;
@@ -77,30 +77,6 @@
   line-height: 1.35;
   color: var(--overlay-title);
   overflow-wrap: anywhere;
-}
-
-.suggestion-overlay-dismiss {
-  flex-shrink: 0;
-  width: 24px;
-  height: 24px;
-  border: none;
-  border-radius: 50%;
-  background: transparent;
-  color: var(--coco-color-text-muted, #6b7280);
-  font-size: 16px;
-  line-height: 1;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  transition:
-    background 0.12s ease,
-    color 0.12s ease;
-}
-
-.suggestion-overlay-dismiss:hover {
-  background: var(--coco-color-surface-muted, #f3f4f6);
-  color: #111827;
 }
 
 .suggestion-overlay-body {
@@ -158,59 +134,11 @@
 
 .suggestion-overlay-actions {
   display: inline-flex;
-  align-items: center;
-  gap: 6px;
+  flex-shrink: 0;
+  gap: 3px;
+  margin: -4px -5px 0 0;
 }
 
-.suggestion-overlay-copy-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 28px;
-  padding: 0 10px;
-  border-radius: 8px;
-  border: 1px solid rgba(32, 74, 121, 0.22);
-  background: var(--coco-color-surface, #ffffff);
-  color: var(--coco-color-primary, #204a79);
-  font-size: 11px;
-  font-weight: 600;
-  cursor: pointer;
-  transition:
-    background 0.14s ease,
-    border-color 0.14s ease,
-    color 0.14s ease;
-}
-
-.suggestion-overlay-copy-btn:hover {
-  background: var(--coco-color-accent-soft, #e9efff);
-  border-color: var(--coco-color-accent-border, #bcd0fc);
-}
-
-.suggestion-overlay-copy-btn.is-copied {
-  background: #ecfdf5;
-  border-color: rgba(22, 163, 74, 0.4);
-  color: var(--coco-color-success, #16a34a);
-}
-
-.suggestion-overlay-chat-btn {
-  height: 28px;
-  padding: 0 10px;
-  border-radius: 8px;
-  border: none;
-  background: var(--coco-color-primary, #204a79);
-  color: #ffffff;
-  font-size: 11px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background 0.14s ease;
-}
-
-.suggestion-overlay-chat-btn:hover {
-  background: var(--coco-color-primary-hover, #173d68);
-}
-
-.suggestion-overlay-feedback-wrap {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+.suggestion-overlay-footer {
+  margin: 0 -5px 0 -5px;
 }

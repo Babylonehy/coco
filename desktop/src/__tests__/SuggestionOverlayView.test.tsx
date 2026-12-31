@@ -174,7 +174,28 @@ describe('SuggestionOverlayView', () => {
     );
     expect(
       screen.getByRole('button', { name: 'Copied to clipboard' }),
-    ).toHaveTextContent('Copied');
+    ).toHaveAttribute('data-action', 'copied');
+    expect(copyBtn.textContent).toBe('');
+  });
+
+  it('places icon-only copy in the header and chat at the end of the footer', () => {
+    const { listeners, sendMessage } = mockElectronIpc();
+    render(<SuggestionOverlayView />);
+    const suggestion = { kind: 'content', title: basePayload.title, copyText: basePayload.copyText };
+    act(() => listeners.get('suggestion-overlay-show')?.({
+      payload: { ...basePayload, suggestion }, layout: baseLayout,
+    }));
+    const copy = screen.getByRole('button', { name: 'Copy suggestion' });
+    const chat = screen.getByRole('button', { name: 'Chat with Coco' });
+    expect(copy.closest('.suggestion-overlay-header')).not.toBeNull();
+    expect(chat.closest('.suggestion-overlay-footer')).not.toBeNull();
+    for (const icon of [copy, chat]) {
+      expect(icon.nextElementSibling).toBeNull();
+      expect(icon.textContent).toBe('');
+      expect(icon.querySelector('svg')).not.toBeNull();
+    }
+    fireEvent.click(chat);
+    expect(sendMessage).toHaveBeenCalledWith('chat-about-suggestion', expect.objectContaining({ execute: false }));
   });
 
   it.each([

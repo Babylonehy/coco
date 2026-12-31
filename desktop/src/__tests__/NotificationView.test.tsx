@@ -282,9 +282,10 @@ describe('instant suggestion actions', () => {
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'Chat with Coco' }));
+    expect(screen.getByRole('button', { name: 'Copy suggestion' }).textContent).toBe('');
     expect(onChat).toHaveBeenCalledTimes(1);
     expect(
-      screen.queryByRole('button', { name: /Run with Coco|Copy|Got it/ }),
+      screen.queryByRole('button', { name: /Run with Coco|Got it/ }),
     ).not.toBeInTheDocument();
   });
 
@@ -311,7 +312,7 @@ describe('instant suggestion actions', () => {
     expect(onRate).toHaveBeenCalledWith('down');
   });
 
-  it('offers only Run with Coco for delegation, without external-tool or copy actions', () => {
+  it('offers only Run with Coco for delegation, with a separate copy icon', () => {
     const onChat = jest.fn();
     const onRun = jest.fn();
     render(
@@ -336,7 +337,7 @@ describe('instant suggestion actions', () => {
     expect(onRun).toHaveBeenCalledTimes(1);
     expect(onChat).not.toHaveBeenCalled();
     expect(
-      screen.queryByRole('button', { name: /Chat with Coco|Open |Copy/ }),
+      screen.queryByRole('button', { name: /Chat with Coco|Open / }),
     ).not.toBeInTheDocument();
   });
 

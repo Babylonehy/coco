@@ -4,6 +4,11 @@ import remarkGfm from 'remark-gfm';
 import '../App.css';
 import './SuggestionOverlayView.css';
 import RatingButtons, { type Rating } from './RatingButtons';
+import {
+  SuggestionAction,
+  SuggestionCopy,
+  SuggestionChat,
+} from './SuggestionActions';
 import SuggestionBackdrop from './SuggestionBackdrop';
 import useSuggestionExpiry from './useSuggestionExpiry';
 import {
@@ -58,47 +63,9 @@ function TargetArrow({ connector }: { connector: OverlayConnector }) {
   );
 }
 
-function CopyIcon({ copied }: { copied: boolean }) {
-  if (copied) {
-    return (
-      <svg
-        viewBox="0 0 16 16"
-        width="13"
-        height="13"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        aria-hidden="true"
-      >
-        <path d="M3 8.5 6.4 12 13 4.5" />
-      </svg>
-    );
-  }
-  return (
-    <svg
-      viewBox="0 0 16 16"
-      width="13"
-      height="13"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.6"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <rect x="5.5" y="5.5" width="8" height="8" rx="1.5" />
-      <path d="M3.5 10.5h-.8A1.2 1.2 0 0 1 1.5 9.3V2.7A1.2 1.2 0 0 1 2.7 1.5h6.6a1.2 1.2 0 0 1 1.2 1.2v.8" />
-    </svg>
-  );
-}
-
 export interface SuggestionOverlayCanvasProps {
   payload: SuggestionOverlayPayload;
   layout: ComputedOverlayLayout;
-  copied: boolean;
-  onCopy: () => void;
   onRate: (rating: Rating) => void;
   onDismiss: () => void;
   onChatAbout?: () => void;
@@ -109,8 +76,6 @@ export interface SuggestionOverlayCanvasProps {
 export function SuggestionOverlayCanvas({
   payload,
   layout,
-  copied,
-  onCopy,
   onRate,
   onDismiss,
   onChatAbout = undefined,
@@ -175,15 +140,19 @@ export function SuggestionOverlayCanvas({
           <h2 className="suggestion-overlay-title">
             {payload.title || 'Coco suggestion'}
           </h2>
-          <button
-            type="button"
-            className="suggestion-overlay-dismiss"
-            aria-label="Dismiss suggestion"
-            title="Dismiss"
-            onClick={onDismiss}
-          >
-            ×
-          </button>
+          <div className="suggestion-overlay-actions">
+            <SuggestionAction
+              icon="close"
+              label="Dismiss suggestion"
+              onClick={onDismiss}
+            />
+            <SuggestionCopy
+              key={payload.id}
+              text={copyText}
+              observationId={payload.observationId}
+              status={payload.status}
+            />
+          </div>
         </div>
 
         <div className="suggestion-overlay-body">
@@ -197,40 +166,18 @@ export function SuggestionOverlayCanvas({
         </div>
 
         <div className="suggestion-overlay-footer">
-          <div className="suggestion-overlay-actions">
-            {copyText && (
-              <button
-                type="button"
-                className={`suggestion-overlay-copy-btn${copied ? ' is-copied' : ''}`}
-                onClick={onCopy}
-                aria-label={copied ? 'Copied to clipboard' : 'Copy suggestion'}
-                title={copied ? 'Copied' : 'Copy'}
-              >
-                <CopyIcon copied={copied} />
-                <span>{copied ? 'Copied' : 'Copy'}</span>
-              </button>
-            )}
-            {onChatAbout && payload.suggestion && (
-              <button
-                type="button"
-                className="suggestion-overlay-chat-btn"
-                onClick={onChatAbout}
-              >
-                {payload.suggestion.kind === 'delegate'
-                  ? 'Run with Coco'
-                  : 'Chat with Coco'}
-              </button>
-            )}
-          </div>
-
-          <div className="suggestion-overlay-feedback-wrap">
-            <RatingButtons
-              value={null}
-              onRate={onRate}
-              labels={{ up: 'Good suggestion', down: 'Not helpful' }}
-              className="coco-rating--compact"
+          <RatingButtons
+            value={null}
+            onRate={onRate}
+            labels={{ up: 'Good suggestion', down: 'Not helpful' }}
+            className="coco-rating--compact"
+          />
+          {onChatAbout && payload.suggestion && (
+            <SuggestionChat
+              run={payload.suggestion.kind === 'delegate'}
+              onClick={onChatAbout}
             />
-          </div>
+          )}
         </div>
       </div>
     </div>
@@ -245,9 +192,7 @@ SuggestionOverlayCanvas.defaultProps = {
 
 export default function SuggestionOverlayView() {
   const [state, setState] = useState<SuggestionOverlayRenderState | null>(null);
-  const [copied, setCopied] = useState(false);
   const shownAtRef = useRef<number>(Date.now());
-  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     const ipc = window.electron?.ipcRenderer;
@@ -256,7 +201,6 @@ export default function SuggestionOverlayView() {
       if (!next?.payload || !next?.layout) return;
       shownAtRef.current = Date.now();
       setState(next);
-      setCopied(false);
       ipc.sendMessage('suggestion-overlay-pointer', { interactive: false });
     });
 
@@ -286,7 +230,6 @@ export default function SuggestionOverlayView() {
     return () => {
       if (typeof removeShow === 'function') removeShow();
       if (typeof removeLayout === 'function') removeLayout();
-      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
     };
   }, []);
 
@@ -331,34 +274,6 @@ export default function SuggestionOverlayView() {
 
   const handleCardResize = (size: { width: number; height: number }) => {
     ipc?.sendMessage('suggestion-overlay-resize', size);
-  };
-
-  const handleCopy = async () => {
-    const text = resolveOverlayCopyText(payload);
-    if (!text) return;
-    let ok = false;
-    try {
-      if (ipc?.invoke) {
-        const res = (await ipc.invoke('suggestion-overlay-copy', {
-          text,
-          observationId: payload.observationId,
-          status: payload.status,
-        })) as { ok?: boolean } | undefined;
-        ok = res?.ok === true;
-      }
-      if (!ok && navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(text);
-        ok = true;
-      }
-    } catch {
-      ok = false;
-    }
-
-    if (ok) {
-      setCopied(true);
-      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
-      copyTimerRef.current = setTimeout(() => setCopied(false), 2000);
-    }
   };
 
   const handleRate = (nextRating: Rating) => {
@@ -412,10 +327,6 @@ export default function SuggestionOverlayView() {
     <SuggestionOverlayCanvas
       payload={payload}
       layout={layout}
-      copied={copied}
-      onCopy={() => {
-        handleCopy().catch(() => {});
-      }}
       onRate={handleRate}
       onDismiss={handleDismiss}
       onChatAbout={handleChatAbout}
