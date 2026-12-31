@@ -2,26 +2,21 @@
  * @NOTE: Prepend a `~` to css file paths that are in your node_modules
  *        See https://github.com/webpack-contrib/sass-loader#imports
  */
-/* The avatar window is resized dynamically by main.ts to fit whatever is on
-   stage (just the pet, or the history panel too). The stage is a transparent
-   flex row with the pet anchored bottom-right. The observation bubble is
-   drawn in its own window (see AvatarBubbleView.css). */
+/* Grow around a fixed center. Everything around the mark passes clicks through. */
 .pet-stage {
   width: 100%;
   height: 100%;
   position: relative;
   display: flex;
-  align-items: flex-end;
-  justify-content: flex-end;
-  padding: var(--coco-space-3);
-  gap: var(--coco-space-2);
+  align-items: center;
+  justify-content: center;
   overflow: visible;
 }
 
 .pet-container {
   position: relative;
-  width: 150px;
-  height: 150px;
+  width: var(--avatar-size);
+  height: var(--avatar-size);
   flex-shrink: 0;
   -webkit-app-region: no-drag;
 }
@@ -40,14 +35,14 @@
 .pet-drag-hint {
   position: absolute;
   left: 50%;
-  bottom: 2px;
+  top: calc(100% + 6px);
   z-index: 29;
-  padding: var(--coco-space-1) 7px;
+  padding: 3px 6px;
   border-radius: 6px;
   background: rgba(31, 41, 55, 0.9);
   box-shadow: 0 3px 10px rgba(0, 0, 0, 0.18);
   color: var(--coco-color-surface);
-  font: 500 var(--coco-text-caption) / 1.2 var(--coco-font-family);
+  font: 500 10px / 1.2 var(--coco-font-family);
   white-space: nowrap;
   opacity: 0;
   pointer-events: none;
@@ -495,10 +490,8 @@
    Color shifts to match the status so a glance at the pet conveys mood. */
 .pet-pulse-ring {
   position: absolute;
-  bottom: 18px;
-  right: 18px;
-  width: 138px;
-  height: 138px;
+  width: calc(var(--avatar-size) + 8px);
+  height: calc(var(--avatar-size) + 8px);
   border-radius: 50%;
   border: 2px solid rgba(99, 102, 241, 0.45);
   pointer-events: none;
@@ -562,12 +555,13 @@
 
 .pet-actions-trigger {
   position: absolute;
-  top: 5px;
-  left: 74px;
+  top: -20px;
+  left: 50%;
+  translate: -50% 0;
   z-index: 31;
-  width: 36px;
-  height: 30px;
-  padding: 0 0 6px;
+  width: 28px;
+  height: 22px;
+  padding: 0 0 3px;
   border: 0;
   border-radius: var(--coco-radius-control);
   background: transparent;
@@ -583,6 +577,37 @@
     background 140ms ease,
     transform 160ms ease;
   -webkit-app-region: no-drag;
+}
+
+.pet-resize-grip {
+  position: absolute;
+  right: -10px;
+  bottom: -10px;
+  width: 20px;
+  height: 20px;
+  z-index: 32;
+  border-radius: 50%;
+  background: rgba(28, 40, 60, 0.8);
+  opacity: 0;
+  pointer-events: none;
+  cursor: nwse-resize;
+  touch-action: none;
+  -webkit-app-region: no-drag;
+}
+
+.pet-resize-grip::after {
+  content: '';
+  position: absolute;
+  inset: 5px;
+  background: linear-gradient(135deg,
+    transparent 40%, white 40% 50%, transparent 50% 64%, white 64% 74%, transparent 74%);
+}
+
+.pet-container:hover:not(.is-dragging, .has-open-actions) .pet-resize-grip,
+.pet-resize-grip:focus-visible,
+.pet-resize-grip:active {
+  opacity: 1;
+  pointer-events: auto;
 }
 
 .pet-container:hover .pet-actions-trigger,
@@ -1539,16 +1564,87 @@
   background: rgba(var(--coco-color-primary-rgb), 0.12);
 }
 
-/* MiniSkydive-style bare labels. The shadow follows the letters only. */
+/* Only the area behind a floating suggestion softens. Keep the target, arrow,
+   interactive controls and foreground text out of the filter layer. */
 .floating-suggestion:is(.suggestion-overlay-card, .observation-bubble, .toast-card) {
-  --coco-color-text: #fff;
-  --coco-color-text-secondary: #fff;
+  --coco-color-text: #f9fbff;
+  --coco-color-text-secondary: #f9fbff;
+  --suggestion-tint: 16 24 39;
+  --suggestion-opacity: 0.62;
+  isolation: isolate;
+  overflow: visible;
   background: transparent;
   border: 0;
   border-radius: 0;
   box-shadow: none;
   font-family: system-ui, -apple-system, sans-serif;
-  text-shadow: 0 1px 4px rgb(0 0 0 / 55%);
+  text-shadow: none;
+}
+
+.toast-card.floating-suggestion {
+  position: relative;
+}
+
+.observation-bubble.floating-suggestion {
+  animation-name: suggestion-fade;
+}
+
+@keyframes suggestion-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.suggestion-backdrop {
+  position: absolute;
+  inset: 0;
+  border-radius: 20px;
+  box-shadow: 0 4px 15px rgb(8 17 37 / 0.09);
+  z-index: -1;
+  pointer-events: none;
+  user-select: none;
+  -webkit-app-region: no-drag;
+}
+
+.suggestion-backdrop::before {
+  content: '';
+  position: absolute;
+  /* Give the filter room to sample past the clipped edge. Otherwise
+     letters touching the edge of a translucent hint can stay legible. */
+  inset: -24px;
+  clip-path: inset(24px round 20px);
+  backdrop-filter: blur(14px) saturate(1.35);
+}
+
+.suggestion-backdrop::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  /* Live glass is supplied by AppKit. The tint provides a contrast floor
+     and the local filter also works with web content in renderer previews. */
+  background:
+    radial-gradient(85% 105% at 3% -30%, rgb(255 255 255 / 0.19), transparent 70%),
+    radial-gradient(76% 105% at 99% 127%, rgb(177 211 255 / 0.15), transparent 69%),
+    linear-gradient(90deg, rgb(var(--suggestion-tint) / 0.8), transparent 32px, transparent calc(100% - 32px), rgb(var(--suggestion-tint) / 0.8)),
+    linear-gradient(rgb(var(--suggestion-tint) / 0.72), transparent 26px, transparent calc(100% - 26px), rgb(var(--suggestion-tint) / 0.72)),
+    rgb(var(--suggestion-tint) / var(--suggestion-opacity));
+  box-shadow:
+    inset 0 1px 1px rgb(255 255 255 / 0.25),
+    inset 0 -1px 2px rgb(210 231 255 / 0.13);
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .floating-suggestion .suggestion-backdrop::before {
+    backdrop-filter: none;
+  }
+  .floating-suggestion .suggestion-backdrop::after {
+    background: rgb(var(--suggestion-tint));
+    box-shadow: none;
+  }
+}
+
+.floating-suggestion :is(.observation-bubble-label, .toast-brand-name, .toast-suggestion-label) {
+  color: var(--coco-color-text);
 }
 
 .floating-suggestion :is(
@@ -1603,9 +1699,10 @@
 
 @media (prefers-color-scheme: light) {
   .floating-suggestion:is(.observation-bubble, .toast-card) {
-    --coco-color-text: #162235;
-    --coco-color-text-secondary: #162235;
-    text-shadow: 0 1px 4px rgb(255 255 255 / 75%);
+    --coco-color-text: #101b30;
+    --coco-color-text-secondary: #101b30;
+    --suggestion-tint: 249 251 255;
+    --suggestion-opacity: 0.68;
   }
 }
 

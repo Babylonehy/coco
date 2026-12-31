@@ -7,13 +7,17 @@ import {
   waitFor,
 } from '@testing-library/react';
 import AvatarMenuView from '../renderer/components/AvatarMenuView';
+import { AVATAR_SIZE } from '../shared/avatar-size';
 
 function setup(invokeResponses: Record<string, unknown> = {}) {
   const sendMessage = jest.fn();
   const listeners = new Map<string, (...args: unknown[]) => void>();
-  const invoke = jest.fn(async (channel: string) =>
-    channel in invokeResponses ? invokeResponses[channel] : { sleeping: false },
-  );
+  const responses = {
+    'get-avatar-size': AVATAR_SIZE.default,
+    'get-coco-sleep-mode': { sleeping: false },
+    ...invokeResponses,
+  } as Record<string, unknown>;
+  const invoke = jest.fn(async (channel: string) => responses[channel]);
   (window as any).electron = {
     ipcRenderer: {
       on: jest.fn((channel: string, callback: (...args: unknown[]) => void) => {
@@ -33,11 +37,11 @@ function setup(invokeResponses: Record<string, unknown> = {}) {
 describe('AvatarMenuView', () => {
   it('stays hidden until main opens it', () => {
     const { open } = setup();
-    expect(screen.getByRole('menu', { hidden: true })).toHaveClass('is-closed');
+    expect(screen.queryByRole('menu', { name: 'Coco actions' })).toBeNull();
     open();
-    expect(screen.getByRole('menu', { name: 'Coco actions' })).not.toHaveClass(
-      'is-closed',
-    );
+    expect(
+      screen.getByRole('menu', { name: 'Coco actions' }),
+    ).toBeInTheDocument();
   });
 
   it('reports its size and, once painted, lets main reveal the window', async () => {
@@ -47,9 +51,11 @@ describe('AvatarMenuView', () => {
       expect.objectContaining({ width: expect.any(Number) }),
     );
     open(true);
-    expect(screen.getByRole('menu', { name: 'Coco actions' })).toHaveClass(
-      'is-below',
-    );
+    expect(
+      screen
+        .getByRole('menu', { name: 'Coco actions' })
+        .closest('.pet-actions-menu'),
+    ).toHaveClass('is-below');
     await waitFor(() =>
       expect(sendMessage).toHaveBeenCalledWith('avatar-menu-painted'),
     );
@@ -79,6 +85,23 @@ describe('AvatarMenuView', () => {
       'toggle-sleep',
       'quit',
     ]);
+  });
+
+  it('loads, adjusts, and resets the avatar size without closing the menu', async () => {
+    const { sendMessage, open } = setup({ 'get-avatar-size': 72 });
+    open();
+    const slider = screen.getByRole('slider', { name: 'Avatar size' });
+    await waitFor(() => expect(slider).toHaveValue('72'));
+    expect(screen.getByText('72 px')).toBeInTheDocument();
+
+    fireEvent.change(slider, { target: { value: '63' } });
+    expect(sendMessage).toHaveBeenCalledWith('set-avatar-size', 63);
+    fireEvent.click(screen.getByRole('button', { name: 'Reset avatar size' }));
+    expect(sendMessage).toHaveBeenCalledWith(
+      'set-avatar-size',
+      AVATAR_SIZE.default,
+    );
+    expect(sendMessage).not.toHaveBeenCalledWith('close-avatar-menu');
   });
 
   it('offers Wake Coco while Coco is asleep', async () => {

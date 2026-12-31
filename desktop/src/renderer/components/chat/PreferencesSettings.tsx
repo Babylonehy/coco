@@ -1,6 +1,8 @@
 import type { ComponentProps } from 'react';
 import VoiceSettings from './VoiceSettings';
 import SettingsToggle from './SettingsToggle';
+import AvatarSizeControl from '../AvatarSizeControl';
+import useAvatarSize from '../useAvatarSize';
 import './Settings.css';
 
 type Props = ComponentProps<typeof VoiceSettings> & {
@@ -17,6 +19,7 @@ export default function PreferencesSettings({
   avatarSaveError,
   ...voice
 }: Props) {
+  const { size, setSize } = useAvatarSize();
   return (
     <section
       className="workspace-settings-section"
@@ -43,6 +46,7 @@ export default function PreferencesSettings({
           disabled={avatarSaving}
           onChange={(shown) => updateAvatarVisibility(!shown)}
         />
+        <AvatarSizeControl size={size} setSize={setSize} />
         {avatarSaving && (
           <p role="status" className="settings-note">
             Applying…

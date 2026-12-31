@@ -23,6 +23,10 @@ function sign({ app, platform }, { appInfo }) {
   const seal = (target, ...options) =>
     codesign('--force', '--sign', ...identity, '--timestamp=none', ...options, target);
 
+  const backdrop = path.join(contents, 'Resources', 'suggestion-backdrop.node');
+  seal(backdrop, '--identifier', `${appInfo.id}.suggestion-backdrop`);
+  codesign('--verify', '--strict', backdrop);
+
   for (const service of SERVICES) {
     const target = path.join(services, service);
     seal(target, '--identifier', `${appInfo.id}.${service}`);

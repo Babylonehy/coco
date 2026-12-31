@@ -208,18 +208,21 @@ describe('computeOverlayLayout', () => {
   it.each([
     [100, 'bottom', 140],
     [750, 'top', 750],
-  ] as const)('keeps the arrow on the nearest vertical edge at y=%i', (y, side, tipY) => {
-    const layout = computeOverlayLayout(
-      { target_rect: { x: 120, y, width: 1200, height: 40 } },
-      [primaryDisplay],
-      primaryDisplay,
-    );
-    expect(layout.placement).toBe(side);
-    expect(layout.connector?.from).toEqual({ x: 720, y: tipY });
-    expect(layout.connector?.to.y).toBe(
-      side === 'bottom' ? layout.card.y : layout.card.y + layout.card.height,
-    );
-  });
+  ] as const)(
+    'keeps the arrow on the nearest vertical edge at y=%i',
+    (y, side, tipY) => {
+      const layout = computeOverlayLayout(
+        { target_rect: { x: 120, y, width: 1200, height: 40 } },
+        [primaryDisplay],
+        primaryDisplay,
+      );
+      expect(layout.placement).toBe(side);
+      expect(layout.connector?.from).toEqual({ x: 720, y: tipY });
+      expect(layout.connector?.to.y).toBe(
+        side === 'bottom' ? layout.card.y : layout.card.y + layout.card.height,
+      );
+    },
+  );
 
   it('omits a reversed arrow when the target fills the work area', () => {
     const layout = computeOverlayLayout(
@@ -230,10 +233,85 @@ describe('computeOverlayLayout', () => {
     expect(layout.connector).toBeNull();
   });
 
+  it('uses a smaller gap when that keeps the entire subject visible', () => {
+    const subject = { x: 260, y: 200, width: 900, height: 405 };
+    const layout = computeOverlayLayout(
+      { target_rect: subject },
+      [primaryDisplay],
+      primaryDisplay,
+      { width: 340, height: 180 },
+      { backgroundCost: (card) => (card.x >= subject.x ? 0.9 : 0) },
+    );
+    expect(layout.placement).toBe('bottom');
+    expect(layout.card.y).toBeGreaterThanOrEqual(
+      subject.y + subject.height + 12,
+    );
+    expect(layout.card.y).toBeLessThan(
+      subject.y + subject.height + DEFAULT_OVERLAY_GAP,
+    );
+    expect(layout.connector?.from.y).toBe(subject.y + subject.height);
+  });
+
+  it('moves away from the cursor and uses display-local boxes to score clutter', () => {
+    const subject = { x: -747, y: 290, width: 110, height: 60 };
+    const cursor = { x: -400, y: 320 };
+    const backgroundCost = jest.fn((card) =>
+      card.x + card.width < 533 ? 0 : 0.9,
+    );
+    const layout = computeOverlayLayout(
+      { target_rect: subject },
+      [primaryDisplay, leftSecondaryDisplay],
+      primaryDisplay,
+      { width: 320, height: 140 },
+      { cursor, backgroundCost },
+    );
+    expect(layout.displayId).toBe(leftSecondaryDisplay.id);
+    expect(layout.placement).toBe('left');
+    expect(layout.card.x + layout.card.width).toBeLessThan(
+      subject.x - leftSecondaryDisplay.bounds.x,
+    );
+    expect(backgroundCost).toHaveBeenCalledWith(layout.card);
+  });
+
+  it('protects the pointer even when the lowest-density corner is under it', () => {
+    const layout = computeOverlayLayout(
+      null,
+      [primaryDisplay],
+      primaryDisplay,
+      { width: 340, height: 180 },
+      {
+        cursor: { x: 1405, y: 65 },
+        backgroundCost: (card) => (card.x > 700 && card.y < 100 ? 0 : 1),
+      },
+    );
+    expect(layout.connector).toBeNull();
+    expect(
+      layout.card.x + layout.card.width < 1349 || layout.card.y > 121,
+    ).toBe(true);
+  });
+
+  it('keeps the overlay inside a work area smaller than the requested card', () => {
+    const small = {
+      ...primaryDisplay,
+      workArea: { x: 0, y: 25, width: 180, height: 112 },
+    };
+    const layout = computeOverlayLayout(null, [small], small, {
+      width: 320,
+      height: 140,
+    });
+    expect(layout.card).toEqual({ x: 16, y: 41, width: 148, height: 80 });
+  });
+
   it('does not point to an arbitrary edge for out-of-range model coordinates', () => {
     const layout = computeOverlayLayout(
       {
-        target_rect: { x: 0.8, y: 0.2, width: 0.4, height: 0.1, normalized: true },
+        target_rect: {
+          x: 0.8,
+          y: 0.2,
+          width: 0.4,
+          height: 0.1,
+          normalized: true,
+        },
         anchor: { x: 455, y: 201, coordinate_space: 'normalized' },
       },
       [primaryDisplay],

@@ -1,0 +1,47 @@
+.avatar-size-control {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0 8px;
+  max-width: 280px;
+  min-width: 0;
+  color: inherit;
+  font: 500 var(--coco-text-caption) / 1.35 var(--coco-font-family);
+}
+
+.avatar-size-value {
+  justify-self: end;
+  font-variant-numeric: tabular-nums;
+}
+
+.settings-avatar .avatar-size-control {
+  margin-top: 10px;
+}
+
+.avatar-size-control input {
+  width: 100%;
+  min-width: 0;
+  height: 24px;
+  margin: 0;
+  accent-color: var(--coco-color-accent);
+  color-scheme: light dark;
+  cursor: pointer;
+}
+
+.avatar-size-control .avatar-size-reset {
+  min-height: 24px;
+  padding: 2px 3px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.avatar-size-control :is(input, button):focus-visible {
+  outline: 2px solid var(--coco-color-accent);
+  outline-offset: 1px;
+}

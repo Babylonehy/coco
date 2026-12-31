@@ -9,6 +9,7 @@ import {
   buildSuggestionExplanation,
 } from './framework-overview';
 import RatingButtons from './RatingButtons';
+import SuggestionBackdrop from './SuggestionBackdrop';
 
 export interface BubbleState {
   status: ObservationStatus;
@@ -201,6 +202,7 @@ export default function ObservationBubble({
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
     >
+      {floating && <SuggestionBackdrop />}
       <div className="observation-bubble-header">
         <div className="observation-bubble-label">
           {/* eslint-disable-next-line no-nested-ternary */}

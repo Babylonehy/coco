@@ -1,6 +1,8 @@
 import registerReactiveChat from './reactive-chat';
 import createProactiveNotifications from './proactive-notifications';
+import { createSuggestionDelivery } from './suggestion-delivery';
 import createSuggestionOverlay from './suggestion-overlay';
+import attachSuggestionBackdrop from './services/suggestion-backdrop';
 import {
   extractSpatialTarget,
   resolveOverlayCopyText,
@@ -24,6 +26,7 @@ import TokenUsageStore from './services/token-usage';
 import CommandApprovalRules from './services/command-approval-rules';
 import type { Rectangle } from 'electron';
 import { placeAvatarMenu } from './avatar-menu';
+import { AVATAR_SIZE, avatarSize } from '../shared/avatar-size';
 import { placeAvatarBubble, avatarBubbleMaxHeight, type AvatarCardPlacement } from './avatar-bubble';
 import configureMainWindow, { resizeMainWindow } from './main-window-behavior';
 import setupWindowOptions from './setup-window-options';
@@ -171,7 +174,7 @@ ipcMain.on(
     payload: Omit<SuggestionOverlayPayload, 'id'> & { id?: string },
   ) => {
     if (!payload || typeof payload.message !== 'string') return;
-    suggestionOverlay.showOverlay(payload);
+    suggestionOverlay.showOverlay({ ...payload, keepOpen: true });
   },
 );
 
@@ -235,7 +238,7 @@ const desktopAppUpdater = new DesktopAppUpdater({
 });
 
 // ── Window state ─────────────────────────────────────────────────────────────
-// avatarWindow      : always-on-top 150×150 pet/avatar (loads local index.html)
+// avatarWindow      : click-through stage with a resizable avatar at its center
 // chatWindow        : local tutor-chat side panel (loads index.html?view=session);
 //                     created on demand, hidden (not destroyed) on close so the
 //                     conversation survives a reopen. Talks only to the local
@@ -244,6 +247,22 @@ const desktopAppUpdater = new DesktopAppUpdater({
 // sessionSetupWindow: small floating window for proactive session config
 let avatarWindow: BrowserWindow | null = null;
 const AVATAR_BASE_SIZE = 180;
+const avatarSizePath = path.join(app.getPath('userData'), 'avatar-size.txt');
+const storedSize = fs.existsSync(avatarSizePath)
+  ? Number(fs.readFileSync(avatarSizePath, 'utf8').trim())
+  : undefined;
+let desktopAvatarSize =
+  storedSize && Number.isInteger(storedSize)
+    ? avatarSize(storedSize)
+    : AVATAR_SIZE.default;
+let avatarSaveTimer: ReturnType<typeof setTimeout> | undefined;
+
+function saveAvatarSize() {
+  if (!avatarSaveTimer) return;
+  clearTimeout(avatarSaveTimer);
+  avatarSaveTimer = undefined;
+  fs.writeFileSync(avatarSizePath, String(desktopAvatarSize), 'utf8');
+}
 // avatarMenuWindow: Coco's ••• menu, shown next to the pet on demand.
 let avatarMenuWindow: BrowserWindow | null = null;
 // Menu content size, reported by its renderer once laid out.
@@ -299,7 +318,7 @@ let hotkeyCaptureInProgress = false;
 let wakeWordCaptureWindow: BrowserWindow | null = null;
 
 let latestHiddenSuggestionObservationId: string | undefined;
-let latestAvatarSuggestionObservationId: string | undefined;
+const suggestionDelivery = createSuggestionDelivery();
 let onboardingWindow: BrowserWindow | null = null;
 
 let tray: Tray | null = null;
@@ -849,14 +868,19 @@ const createOnboardingWindow = (modelsOnly = false) => {
 // or two on every open. This window is sized and placed while hidden, and only
 // becomes visible once its renderer has painted the menu.
 
+function avatarFootprint(bounds: Rectangle) {
+  return {
+    x: bounds.x + Math.round((bounds.width - desktopAvatarSize) / 2),
+    y: bounds.y + Math.round((bounds.height - desktopAvatarSize) / 2),
+    size: desktopAvatarSize,
+  };
+}
+
 const avatarMenuBounds = () => {
   if (!avatarWindow || avatarWindow.isDestroyed()) return null;
   const b = avatarWindow.getBounds();
   const { x, y, below } = placeAvatarMenu(
-    {
-      x: b.x + b.width - AVATAR_BASE_SIZE,
-      y: b.y + b.height - AVATAR_BASE_SIZE,
-    },
+    avatarFootprint(b),
     avatarMenuSize,
     screen.getDisplayMatching(b).workArea,
   );
@@ -1018,11 +1042,6 @@ ipcMain.on('avatar-menu-action', (event, action: unknown) => {
 // window, so macOS moves it with Coco in the same frame while Coco is dragged;
 // it is re-placed once the drag ends, in case Coco now sits near an edge.
 
-const avatarFootprint = (bounds: Rectangle) => ({
-  x: bounds.x + bounds.width - AVATAR_BASE_SIZE,
-  y: bounds.y + bounds.height - AVATAR_BASE_SIZE,
-});
-
 const hideAvatarBubble = () => {
   if (!avatarBubbleWindow || avatarBubbleWindow.isDestroyed()) return;
   avatarBubbleWindow.setOpacity(0);
@@ -1109,6 +1128,7 @@ const createAvatarBubbleWindow = () => {
     avatarBubbleWindow.excludedFromShownWindowsMenu = true;
   }
   configureFullscreenCompanionWindow(avatarBubbleWindow);
+  attachSuggestionBackdrop(avatarBubbleWindow);
   enableSelectionCopy(avatarBubbleWindow);
   avatarBubbleWindow.setOpacity(0);
   avatarBubbleWindow.setIgnoreMouseEvents(true, { forward: true });
@@ -1214,7 +1234,7 @@ const placeAvatarHistoryWindow = (): boolean => {
     avatarHistoryWindow,
     avatarHistoryCardSize,
     AVATAR_HISTORY_PADDING,
-    { align: 'center', insetX: 10 },
+    { align: 'center', gap: 16 },
   );
   if (!placement) return false;
   avatarHistoryWindow?.webContents.send('avatar-history-placement', {
@@ -1351,6 +1371,28 @@ ipcMain.on(
 );
 
 // ── Avatar window ─────────────────────────────────────────────────────────────
+
+ipcMain.handle('get-avatar-size', () => desktopAvatarSize);
+ipcMain.on('set-avatar-size', (event, value: unknown) => {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return;
+  const windows = [avatarWindow, avatarMenuWindow, chatWindow];
+  const live = windows.filter(
+    (win): win is BrowserWindow => !!win && !win.isDestroyed(),
+  );
+  if (!live.some((win) => win.webContents === event.sender)) return;
+  const next = avatarSize(value);
+  if (next === desktopAvatarSize) return;
+  desktopAvatarSize = next;
+  for (const win of live) {
+    if (win.webContents !== event.sender)
+      win.webContents.send('avatar-size-changed', next);
+  }
+  // Keep the slider stationary while the avatar and any open cards resize.
+  placeAvatarBubbleWindow();
+  placeAvatarHistoryWindow();
+  clearTimeout(avatarSaveTimer);
+  avatarSaveTimer = setTimeout(saveAvatarSize, 200);
+});
 
 let avatarPointerDrag: { x: number; y: number; windowX: number; windowY: number } | null = null;
 ipcMain.on('avatar-pointer', (event, value: { inside?: boolean } = {}) => {
@@ -2539,6 +2581,7 @@ ipcMain.handle(
       }
       const config = saveModelConfiguration(input);
       modelHealthCache.clear();
+      suggestionDelivery.cancelPending();
       suggestionCache.clear();
       const runtime = resolveModelRuntime();
       if (servicesStarted && runtime) {
@@ -3187,6 +3230,7 @@ async function applyCocoSleepMode(sleeping: boolean, { wakeAfterPersonalization 
 
   if (sleeping) {
     proactive.clearInvite();
+    suggestionDelivery.cancelPending();
     suggestionCache.clear();
     proactive.dismissNotification();
     suggestionOverlay.dismissOverlay();
@@ -4760,8 +4804,6 @@ function subscribeToObservations() {
         );
       }
 
-      // Actionable bubbles wait for a preview of the actual support.
-      latestAvatarSuggestionObservationId = event.observation_id;
       // Forward calm observations immediately for the pet animation.
       if (
         !hideAvatarMode &&
@@ -4792,118 +4834,71 @@ function subscribeToObservations() {
       avatarHistoryWindow?.webContents.send('activity-history-changed');
       const taskLabel = event.task_label;
 
-      // ── Eagerly precompute an instant suggestion for Tier-2 bubbles ───
-      // Fire the moment the bubble appears so it's ready by click time. Done
-      // regardless of session state — the renderer reveals it instantly either
-      // way, falling back to the chat flow only on a cache miss.
+      // Route each automatic action to one surface. Explicit requests and
+      // history entries are independent of the preview cooldown.
+      if (status === 'task_complete') suggestionDelivery.cancelPending();
       if (status && PRECOMPUTE_STATUSES.has(status)) {
-        const suggestionPromise = precomputeSuggestion(event);
-        void suggestionPromise?.then((value) => {
-          if (!value || !sensingEnabled || isCocoSleeping()) return;
-          const spatialTarget = extractSpatialTarget(value, event);
-          if (spatialTarget) {
-            const suggestion: InstantSuggestion =
-              value.kind === 'delegate'
-                ? {
-                    ...value,
-                    availableTools: buildAvailableTools(value.targetTool),
-                  }
-                : value;
-            const detail =
-              suggestion.kind === 'delegate'
-                ? suggestion.prompt
-                : suggestion.body;
+        const ticket = suggestionDelivery.begin();
+        if (hideAvatarMode && event.observation) {
+          latestHiddenSuggestionObservationId = event.observation_id;
+        }
+        void precomputeSuggestion(event)?.then((value) => {
+          if (
+            !value?.title?.trim() ||
+            !sensingEnabled ||
+            isCocoSleeping() ||
+            suggestionOverlay.isInteractive()
+          ) return;
+          const target = extractSpatialTarget(value, event);
+          if (!target && (hideAvatarMode
+            ? !event.observation || latestHiddenSuggestionObservationId !== event.observation_id
+            : !avatarWindow || avatarWindow.isDestroyed())) return;
+
+          const surface = suggestionDelivery.claim(ticket, value, Boolean(target), hideAvatarMode);
+          if (!surface) return;
+          if (surface === 'avatar') {
+            const title = value.title.replace(/[`#*_]/g, '').replace(/\s+/g, ' ').trim();
+            const preview = title.length > 90 ? `${title.slice(0, 87).trimEnd()}…` : title;
+            avatarWindow?.webContents.send('observation-update', { ...event, support_preview: preview });
+            return;
+          }
+
+          const suggestion: InstantSuggestion = value.kind === 'delegate'
+            ? { ...value, availableTools: buildAvailableTools(value.targetTool) }
+            : value;
+          const context = {
+            observationId: event.observation_id,
+            status,
+            rawObservation: event.observation ? cleanObservation(event.observation) : undefined,
+            suggestion,
+          };
+          if (surface === 'overlay') {
+            const detail = suggestion.kind === 'delegate' ? suggestion.prompt : suggestion.body;
             const message = detail || suggestion.copyText || suggestion.title;
             suggestionOverlay.showOverlay({
+              ...context,
               title: suggestion.title,
               message,
-              copyText: resolveOverlayCopyText({
-                copyText: suggestion.copyText,
-                message,
-                suggestion,
-              }),
+              copyText: resolveOverlayCopyText({ copyText: suggestion.copyText, message, suggestion }),
               kind: suggestion.kind,
-              observationId: event.observation_id,
-              status,
-              rawObservation: event.observation
-                ? cleanObservation(event.observation)
-                : undefined,
-              suggestion,
-              target: spatialTarget,
+              target,
             }, event.image_paths?.at(-1));
-            const sensingPort = process.env.SENSING_PORT || '8080';
-            axios
-              .post(
-                `http://127.0.0.1:${sensingPort}/feedback`,
-                {
-                  kind: 'shown',
-                  surface: 'overlay',
-                  observation_id: event.observation_id ?? null,
-                  status,
-                },
-                { timeout: 3000 },
-              )
-              .catch((err) => {
-                log.warn(
-                  `[Feedback] failed to post: ${(err as Error).message}`,
-                );
-              });
-          }
-        });
-        void suggestionPromise?.then((suggestion) => {
-          if (!suggestion?.title?.trim() || !sensingEnabled || isCocoSleeping() ||
-              hideAvatarMode || latestAvatarSuggestionObservationId !== event.observation_id ||
-              !avatarWindow || avatarWindow.isDestroyed()) return;
-          const title = suggestion.title.replace(/[`#*_]/g, '').replace(/\s+/g, ' ').trim();
-          const preview = title.length > 90 ? `${title.slice(0, 87).trimEnd()}…` : title;
-          avatarWindow.webContents.send('observation-update', { ...event, support_preview: preview });
-        });
-        if (hideAvatarMode && event.observation) {
-          const rawObservation = cleanObservation(event.observation);
-          latestHiddenSuggestionObservationId = event.observation_id;
-          void suggestionPromise?.then((value) => {
-            // Hidden-avatar notifications preview the generated suggestion,
-            // rather than the observer diagnosis that led to it.
-            if (
-              !value ||
-              !sensingEnabled ||
-              isCocoSleeping() ||
-              !hideAvatarMode ||
-              latestHiddenSuggestionObservationId !== event.observation_id
-            ) {
-              return;
-            }
-            const suggestion: InstantSuggestion =
-              value.kind === 'delegate'
-                ? {
-                    ...value,
-                    availableTools: buildAvailableTools(value.targetTool),
-                  }
-                : value;
+          } else {
             proactive.showNotification({
+              ...context,
               message: suggestion.title,
               actionLabel: 'Reveal full suggestion',
               notifType: 'proactive-suggestion',
-              observationId: event.observation_id,
-              status,
-              rawObservation,
-              suggestion,
             });
-            const sensingPort = process.env.SENSING_PORT || '8080';
-            axios.post(
-              `http://127.0.0.1:${sensingPort}/feedback`,
-              {
-                kind: 'shown',
-                surface: 'notification',
-                observation_id: event.observation_id ?? null,
-                status,
-              },
-              { timeout: 3000 },
-            ).catch((err) => {
-              log.warn(`[Feedback] failed to post: ${(err as Error).message}`);
-            });
+          }
+          axios.post(
+            `http://127.0.0.1:${sensingPort}/feedback`,
+            { kind: 'shown', surface, observation_id: event.observation_id ?? null, status },
+            { timeout: 3000 },
+          ).catch((err) => {
+            log.warn(`[Feedback] failed to post: ${(err as Error).message}`);
           });
-        }
+        });
       }
 
       // ── Pre-session: suggest starting a tutor session ─────────────────
@@ -4951,6 +4946,7 @@ app
       syncWakeWordService();
       observationSleepGuard.suspend();
       latestHiddenSuggestionObservationId = undefined;
+      suggestionDelivery.cancelPending();
       suggestionCache.clear();
       proactive.dismissNotification();
       suggestionOverlay.dismissOverlay();
@@ -4968,6 +4964,7 @@ app
       syncWakeWordService();
       observationSleepGuard.resume();
       latestHiddenSuggestionObservationId = undefined;
+      suggestionDelivery.cancelPending();
       suggestionCache.clear();
       proactive.dismissNotification();
       suggestionOverlay.dismissOverlay();
@@ -5026,6 +5023,7 @@ app
   .catch(console.log);
 
 app.on('before-quit', (event) => {
+  saveAvatarSize();
   personalizationScheduler?.stop();
   eveningPersonalizationScheduler?.stop();
   if (isQuitting) return;

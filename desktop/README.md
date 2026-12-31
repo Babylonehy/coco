@@ -111,6 +111,10 @@ The avatar surfaces observations from the screen understanding service in three 
 - **Tier 2** (`stuck`, `mistake`, `inefficient`, `ai_struggle`, `discernment_opportunity`) — actionable, with a one-click "Help me with this" button
 - **Tier 3** (tutor guidance) — full suggestion preview with a link to open the chat panel
 
+Packaged macOS builds use a small AppKit Node-API module. Build with a macOS 26 or later SDK for native Liquid Glass. Earlier SDKs and systems use NSVisualEffectView. The backdrop tracks only the suggestion, leaving the arrow and target clear. Placement reuses a 144 × 84 luminance grid from the current observation and prefers quiet areas away from the target and pointer. No additional screen capture is required.
+
+Passive positioned hints and notification previews close after 20 seconds. Hovering or selecting text pauses the clock and leaves at least 5 seconds to finish reading. Manual previews stay open.
+
 ### How the main process orchestrates everything
 
 1. On first launch, collects separate screen understanding and chat provider/model settings;
@@ -120,7 +124,7 @@ The avatar surfaces observations from the screen understanding service in three 
 3. `ServiceManager` spawns the Python backends (`sensing :8080`, `tutor :8081`)
    with role-specific credentials; development `.env` remains supported
 4. An SSE client (`ObservationStream`) connects to `sensing` and forwards observation events to the avatar renderer via IPC
-5. When a Tier-2 bubble appears, the main process precomputes a tutor suggestion in the background so the response is instant when clicked
+5. The main process precomputes each Tier-2 action and selects one preview surface. A bounded in-memory cache of 64 action fingerprints suppresses repeats for 10 minutes. This does not block explicit requests.
 6. Chat messages flow through `sensing/observe` (screen context) → `tutor/events` (guidance) → renderer
 
 ### Scripts
@@ -218,12 +222,12 @@ Run all commands below from `desktop/` after completing the
 
 **First install.** Build the services, create the dedicated signing identity
 once and package a candidate. Set a new password in the system dialog.
-The version below matches the local v0.2.2 release.
+Use the version from `release/app/package.json`.
 
 ```sh
 uv run --no-project npm run build:services
 uv run --no-project /bin/bash scripts/create-fixed-signer.sh
-COCO_FIXED_VERSION=0.2.2 uv run --no-project npm run package:fixed
+COCO_FIXED_VERSION=0.2.3 uv run --no-project npm run package:fixed
 ```
 
 The last line prints the verified candidate path. For a fresh installation,

@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { sign } = require('./sign-macos-adhoc.cjs');
+const buildSuggestionBackdrop = require('./build-suggestion-backdrop.cjs');
 const {
   MACOS_SIGNING_SECRETS,
   resolveMacosSigning,
@@ -46,6 +47,8 @@ test('ad-hoc signing seals helpers and services before the outer bundle', {
   bundle(helper, `${id}.helper`);
   const services = path.join(app, 'Contents', 'Resources', 'service-dist', 'coco-services');
   fs.mkdirSync(services, { recursive: true });
+  const resources = path.join(app, 'Contents', 'Resources');
+  buildSuggestionBackdrop(resources);
   for (const name of ['sensing-server', 'tutor-server', 'personalization-worker',
     'wake-word-worker', 'screen-history-worker', 'screen-capture-worker']) {
     fs.copyFileSync(executable, path.join(services, name));
@@ -56,6 +59,7 @@ test('ad-hoc signing seals helpers and services before the outer bundle', {
     { stdio: 'pipe' });
   verify(app, id);
   verify(helper, `${id}.helper`);
+  verify(path.join(resources, 'suggestion-backdrop.node'), `${id}.suggestion-backdrop`);
   const worker = path.join(services, 'screen-history-worker');
   verify(worker, `${id}.screen-history-worker`);
   fs.appendFileSync(worker, 'changed');

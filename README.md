@@ -29,7 +29,9 @@ Coco Glance watches for changes in your task and can suggest the next step **bef
 
 | Area | Coco Glance |
 | --- | --- |
-| Desktop | A new blue avatar replaces the fox. The overlay has no panel or border. It omits the arrow if the target is missing, too close or overlaps the hint. Either rating closes the hint. |
+| Desktop | Resize the avatar from 28 to 128 px. Suggestions use Liquid Glass on macOS 26 and later, with a softened backdrop on earlier versions. Titles are 15 px and body text is 14 px. |
+| Placement | The arrow points to the target while the text favors open space away from the target and pointer. Each action appears in one place. Repeats are suppressed for 10 minutes. |
+| Reading time | Passive hints fade after 20 seconds. Hover or select text in a positioned hint to pause. Rating a hint closes it immediately. |
 | Response time | The shortest observation interval changed from 5 seconds to **1 second**. Busy checks skip a tick instead of queuing screenshots. |
 | Screen processing | A [Rust extension](lib/sensing/native/) compares frames, applies masks and encodes JPEGs. NumPy and Pillow handle these tasks if the extension is unavailable. |
 | Memory | Searchable screenshot history is opt-in for new profiles. Transient windows are created on demand and released after 30 seconds hidden. |
@@ -38,7 +40,7 @@ Coco Glance watches for changes in your task and can suggest the next step **bef
 
 ## Install on macOS
 
-Download the **arm64 DMG** and `SHA256SUMS.txt` from [Releases](https://github.com/Babylonehy/coco-glance/releases/latest). In the download folder, run `shasum -a 256 -c SHA256SUMS.txt`. Open the image and drag **Coco Glance** to Applications. The v0.2.2 DMG is ad-hoc signed and has no Apple notarization. macOS may block it or ask for approval.
+Download the **arm64 DMG** and `SHA256SUMS.txt` from [Releases](https://github.com/Babylonehy/coco-glance/releases/latest). In the download folder, run `shasum -a 256 -c SHA256SUMS.txt`. Open the image and drag **Coco Glance** to Applications. The v0.2.3 DMG is ad-hoc signed. macOS may ask for approval because it lacks Apple notarization.
 
 **Already using a locally signed coco Fixed build?** Follow [local updates](#local-updates) to keep the signing identity. The public DMG uses a separate identity.
 
@@ -50,6 +52,7 @@ Download the **arm64 DMG** and `SHA256SUMS.txt` from [Releases](https://github.c
 
 | Goal | Setting | What to expect |
 | --- | --- | --- |
+| Resize the desktop avatar | Right-click the avatar → **Avatar size**, or open **Settings → General → Avatar size** | Set the slider or drag the avatar’s lower-right handle. The default is 52 px. Glance remembers your size after restart. |
 | Try faster checks | **General → Timing intervals → Observer check interval** | Set `1` second and save. Switch tasks or make a visible edit. The interval controls how often Glance checks. The model determines whether to suggest anything and how long it takes. |
 | Limit requests | Same setting | Choose 1–600 seconds. The default is `60`. Short intervals can increase image requests while you work. |
 | Keep memory use down | **Memory → Save searchable screenshot history** | Leave it off. Chat and live suggestions work independently. Upgrades retain an existing preference. |

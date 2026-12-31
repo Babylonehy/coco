@@ -11,6 +11,8 @@ import './App.css';
 import type { BubbleState } from './components/ObservationBubble';
 import PetSprite from './components/PetSprite';
 import usePetPointer from './components/usePetPointer';
+import useAvatarSize from './components/useAvatarSize';
+import { AVATAR_SIZE } from '../shared/avatar-size';
 import {
   InstantSuggestion,
   ObservationEvent,
@@ -51,7 +53,8 @@ const TIER2_STATUSES = new Set<ObservationStatus>([
 // ── Pet View ──────────────────────────────────────────────────────────────────
 
 function PetView() {
-  usePetPointer();
+  const { size, setSize } = useAvatarSize();
+  usePetPointer(size, setSize);
   // Start in `dormant` (static logo, no animation) until the first
   // observation event arrives. After that the state machine takes over and
   // dormant is never re-entered for the lifetime of the window.
@@ -705,7 +708,10 @@ function PetView() {
   }, [bubble]);
 
   return (
-    <div className="pet-stage">
+    <div
+      className="pet-stage"
+      style={{ '--avatar-size': `${size}px` } as React.CSSProperties}
+    >
       {pulse && (
         <span
           key={pulse.key}
@@ -747,6 +753,30 @@ function PetView() {
         >
           •••
         </button>
+        <span
+          className="pet-resize-grip"
+          role="slider"
+          tabIndex={0}
+          aria-label="Resize desktop avatar"
+          aria-valuemin={AVATAR_SIZE.min}
+          aria-valuemax={AVATAR_SIZE.max}
+          aria-valuenow={size}
+          aria-valuetext={`${size} px`}
+          title="Drag to resize"
+          onKeyDown={(event) => {
+            const sizes: Record<string, number> = {
+              ArrowLeft: size - 1,
+              ArrowDown: size - 1,
+              ArrowRight: size + 1,
+              ArrowUp: size + 1,
+              Home: AVATAR_SIZE.min,
+              End: AVATAR_SIZE.max,
+            };
+            if (typeof sizes[event.key] !== 'number') return;
+            event.preventDefault();
+            setSize(sizes[event.key]);
+          }}
+        />
       </div>
     </div>
   );

@@ -7,10 +7,55 @@ jest.mock('../renderer/components/pet-hit-test', () => ({
   imageMask: jest.fn(),
 }));
 
-function Pet() {
-  usePetPointer();
-  return <img id="pet-image" alt="pet" />;
+function Pet({ onSize = jest.fn() }: { onSize?: (size: number) => void }) {
+  usePetPointer(52, onSize);
+  return (
+    <>
+      <img id="pet-image" alt="pet" />
+      <span className="pet-resize-grip" data-testid="resize" />
+    </>
+  );
 }
+
+beforeEach(() => {
+  document.elementFromPoint = jest.fn().mockReturnValue(null);
+});
+
+function pointer(type: string, x: number, y: number) {
+  const event = new MouseEvent(type, {
+    bubbles: true,
+    clientX: x,
+    clientY: y,
+  });
+  Object.defineProperty(event, 'pointerId', { value: 1 });
+  return event;
+}
+
+it('drags the grip without moving the pet and releases capture on cancel', () => {
+  const sendMessage = jest.fn();
+  const onSize = jest.fn();
+  (window as any).electron = { ipcRenderer: { sendMessage, on: jest.fn() } };
+  const { getByTestId, unmount } = render(<Pet onSize={onSize} />);
+  const grip = getByTestId('resize');
+  grip.setPointerCapture = jest.fn();
+  grip.hasPointerCapture = jest.fn().mockReturnValue(true);
+  grip.releasePointerCapture = jest.fn();
+  fireEvent(grip, pointer('pointerdown', 30, 30));
+  fireEvent(window, pointer('pointermove', 40, 41));
+  expect(onSize).toHaveBeenLastCalledWith(73);
+  fireEvent(window, pointer('pointermove', 300, 300));
+  expect(onSize).toHaveBeenLastCalledWith(128);
+  fireEvent(window, pointer('pointermove', -300, -300));
+  expect(onSize).toHaveBeenLastCalledWith(28);
+  fireEvent(window, pointer('pointercancel', 0, 0));
+  expect(grip.releasePointerCapture).toHaveBeenCalledWith(1);
+  expect(sendMessage).not.toHaveBeenCalledWith(
+    'avatar-pointer-drag',
+    expect.anything(),
+  );
+  unmount();
+  delete (window as any).electron;
+});
 
 it('switches click-through on frame changes without mouse movement and cleans up', () => {
   let position: ((value: unknown) => void) | undefined;
@@ -54,10 +99,7 @@ it('switches click-through on frame changes without mouse movement and cleans up
   expect(sendMessage).not.toHaveBeenLastCalledWith('avatar-pointer', {
     inside: false,
   });
-  fireEvent(
-    window,
-    new MouseEvent('pointermove', { clientX: 100, clientY: 100 }),
-  );
+  fireEvent(window, pointer('pointermove', 100, 100));
   expect(sendMessage).toHaveBeenCalledWith('avatar-pointer-drag', {
     phase: 'move',
   });

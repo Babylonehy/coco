@@ -26,9 +26,15 @@
   -webkit-app-region: no-drag;
 }
 
-.pet-actions-menu button {
+.avatar-menu-size-control {
+  padding: 5px 7px;
+  margin-bottom: 3px;
+  border-bottom: 1px solid rgba(118, 118, 128, 0.23);
+}
+
+.pet-actions-menu [role='menuitem'] {
   width: 100%;
-  height: 36px;
+  height: 30px;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -43,8 +49,8 @@
   -webkit-app-region: no-drag;
 }
 
-.pet-actions-menu button:hover,
-.pet-actions-menu button:focus-visible {
+.pet-actions-menu [role='menuitem']:hover,
+.pet-actions-menu [role='menuitem']:focus-visible {
   background: rgba(118, 118, 128, 0.13);
   outline: none;
 }
@@ -83,8 +89,7 @@
   background: rgba(60, 60, 67, 0.14);
 }
 
-/* No room above Coco: the menu drops down from the ••• trigger, over Coco.
-   Opaque and without a fade, so Coco never shows through it. */
+/* Open below the avatar when there is no room above it. */
 .pet-actions-menu.is-below {
   background: rgb(247, 247, 249);
   transform-origin: top right;
@@ -111,8 +116,8 @@
       0 2px 7px rgba(0, 0, 0, 0.2);
   }
 
-  .pet-actions-menu button:hover,
-  .pet-actions-menu button:focus-visible {
+  .pet-actions-menu [role='menuitem']:hover,
+  .pet-actions-menu [role='menuitem']:focus-visible {
     background: rgba(255, 255, 255, 0.09);
   }
 

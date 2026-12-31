@@ -2,15 +2,7 @@ type Point = { x: number; y: number };
 type Size = { width: number; height: number };
 type Area = Point & Size;
 
-const AVATAR_FOOTPRINT = 180;
 const BUBBLE_SCREEN_MARGIN = 8;
-// Where the card sat when it lived inside the avatar window: its right edge
-// 18px inside Coco's footprint and its bottom edge 24px above the footprint's
-// bottom, so the tail points at the pet.
-const CARD_INSET_X = 18;
-const CARD_BOTTOM_INSET = 24;
-// The middle of Coco's visible sprite within its footprint.
-const PET_CENTER_Y = 98;
 // Keep a tail this far from the card's top and bottom corners.
 const TAIL_CORNER_ROOM = 22;
 
@@ -33,29 +25,29 @@ export interface AvatarCardPlacement extends Point {
  * Coco, so Coco sits beside its middle wherever it is on screen.
  */
 export function placeAvatarBubble(
-  footprint: Point,
+  footprint: Point & { size: number },
   card: Size,
   workArea: Area,
   {
     align = 'bottom',
-    insetX = CARD_INSET_X,
-  }: { align?: 'bottom' | 'center'; insetX?: number } = {},
+    gap = 10,
+  }: { align?: 'bottom' | 'center'; gap?: number } = {},
 ): AvatarCardPlacement {
   const minX = workArea.x + BUBBLE_SCREEN_MARGIN;
   const maxX = workArea.x + workArea.width - BUBBLE_SCREEN_MARGIN - card.width;
   const minY = workArea.y + BUBBLE_SCREEN_MARGIN;
   const maxY =
     workArea.y + workArea.height - BUBBLE_SCREEN_MARGIN - card.height;
-  const leftX = footprint.x + insetX - card.width;
-  const rightX = footprint.x + AVATAR_FOOTPRINT - insetX;
+  const leftX = footprint.x - gap - card.width;
+  const rightX = footprint.x + footprint.size + gap;
   const side: AvatarBubbleSide =
     leftX < minX && rightX <= maxX ? 'right' : 'left';
   const x = side === 'left' ? leftX : rightX;
-  const petCenterY = footprint.y + PET_CENTER_Y;
+  const petCenterY = footprint.y + footprint.size / 2;
   const preferredY =
     align === 'center'
       ? petCenterY - card.height / 2
-      : footprint.y + AVATAR_FOOTPRINT - CARD_BOTTOM_INSET - card.height;
+      : footprint.y + footprint.size - card.height;
   const y = Math.round(Math.max(minY, Math.min(preferredY, maxY)));
   const tailY = Math.round(
     Math.max(

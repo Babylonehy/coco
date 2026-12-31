@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import './AvatarMenuView.css';
+import AvatarSizeControl from './AvatarSizeControl';
+import useAvatarSize from './useAvatarSize';
 import PetMenuIcon from './PetMenuIcon';
 import subscribeCocoSleepMode from '../services/coco-sleep-mode';
 import { COCO_NAVIGATION } from '../../shared/coco-navigation';
@@ -26,6 +28,7 @@ export default function AvatarMenuView() {
   const [cocoSleeping, setCocoSleeping] = useState(false);
   const [hidingAvatar, setHidingAvatar] = useState(false);
   const [hideError, setHideError] = useState('');
+  const { size, setSize } = useAvatarSize();
   const menuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => subscribeCocoSleepMode(setCocoSleeping), []);
@@ -99,71 +102,78 @@ export default function AvatarMenuView() {
         className={`pet-actions-menu${below ? ' is-below' : ''}${
           open ? '' : ' is-closed'
         }`}
-        role="menu"
-        aria-label="Coco actions"
         aria-hidden={!open}
       >
-        {COCO_NAVIGATION.map(({ label, channel, icon }) => (
+        <div className="avatar-menu-size-control">
+          <AvatarSizeControl size={size} setSize={setSize} />
+        </div>
+        <div role="menu" aria-label="Coco actions">
+          {COCO_NAVIGATION.map(({ label, channel, icon }) => (
+            <button
+              type="button"
+              role="menuitem"
+              key={channel}
+              onClick={() => runAction(channel)}
+            >
+              <PetMenuIcon name={icon} />
+              <span>{label}</span>
+            </button>
+          ))}
+          <div className="pet-actions-divider" role="separator" />
           <button
             type="button"
             role="menuitem"
-            key={channel}
-            onClick={() => runAction(channel)}
-          >
-            <PetMenuIcon name={icon} />
-            <span>{label}</span>
-          </button>
-        ))}
-        <div className="pet-actions-divider" role="separator" />
-        <button
-          type="button"
-          role="menuitem"
-          disabled={hidingAvatar}
-          onClick={async () => {
-            setHideError('');
-            setHidingAvatar(true);
-            try {
-              const result = (await window.electron?.ipcRenderer.invoke(
-                'update-avatar-visibility',
-                { hideAvatar: true },
-              )) as { success?: boolean } | undefined;
-              if (!result?.success)
-                throw new Error('Could not hide Coco. Please try again.');
-              window.electron?.ipcRenderer.sendMessage('close-avatar-menu');
-            } catch {
-              setHideError('Could not hide Coco. Please try again.');
-            } finally {
-              setHidingAvatar(false);
-            }
-          }}
-        >
-          <PetMenuIcon name="hide" />
-          <span>{hidingAvatar ? 'Hiding…' : 'Hide'}</span>
-        </button>
-        {hideError && (
-          <div
-            role="alert"
-            style={{
-              padding: '4px 10px',
-              fontSize: 'var(--coco-text-secondary)',
+            disabled={hidingAvatar}
+            onClick={async () => {
+              setHideError('');
+              setHidingAvatar(true);
+              try {
+                const result = (await window.electron?.ipcRenderer.invoke(
+                  'update-avatar-visibility',
+                  { hideAvatar: true },
+                )) as { success?: boolean } | undefined;
+                if (!result?.success)
+                  throw new Error('Could not hide Coco. Please try again.');
+                window.electron?.ipcRenderer.sendMessage('close-avatar-menu');
+              } catch {
+                setHideError('Could not hide Coco. Please try again.');
+              } finally {
+                setHidingAvatar(false);
+              }
             }}
           >
-            {hideError}
-          </div>
-        )}
-        <button
-          type="button"
-          role="menuitem"
-          onClick={() => runAction('toggle-sleep')}
-        >
-          <PetMenuIcon name={cocoSleeping ? 'wake' : 'sleep'} />
-          <span>{cocoSleeping ? 'Wake Coco' : 'Sleep'}</span>
-        </button>
-        <div className="pet-actions-divider" role="separator" />
-        <button type="button" role="menuitem" onClick={() => runAction('quit')}>
-          <PetMenuIcon name="quit" />
-          <span>Quit</span>
-        </button>
+            <PetMenuIcon name="hide" />
+            <span>{hidingAvatar ? 'Hiding…' : 'Hide'}</span>
+          </button>
+          {hideError && (
+            <div
+              role="alert"
+              style={{
+                padding: '4px 10px',
+                fontSize: 'var(--coco-text-secondary)',
+              }}
+            >
+              {hideError}
+            </div>
+          )}
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => runAction('toggle-sleep')}
+          >
+            <PetMenuIcon name={cocoSleeping ? 'wake' : 'sleep'} />
+            <span>{cocoSleeping ? 'Wake Coco' : 'Sleep'}</span>
+          </button>
+          <div className="pet-actions-divider" role="separator" />
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => runAction('quit')}
+          >
+            <PetMenuIcon name="quit" />
+            <span>Quit</span>
+          </button>
+        </div>
       </div>
     </div>
   );

@@ -21,6 +21,9 @@ test('writes the Mac update feed before a directory build is signed', async (t) 
   assert.deepEqual(YAML.parse(fs.readFileSync(path.join(directory, 'app-update.yml'), 'utf8')), {
     provider: 'github', owner: 'collaborative-agents', repo: 'coco', updaterCacheDirName: 'coco-updater',
   });
+  if (process.platform === 'darwin') {
+    assert.ok(fs.statSync(path.join(directory, 'suggestion-backdrop.node')).size > 0);
+  }
 });
 
 test('local Fixed builds carry a signed marker and no upstream update feed', async (t) => {
@@ -37,6 +40,9 @@ test('local Fixed builds carry a signed marker and no upstream update feed', asy
   });
   assert.equal(fs.readFileSync(path.join(dir, 'coco-fixed-local'), 'utf8'), 'local.example.coco.fixed\n');
   assert.equal(fs.existsSync(path.join(dir, 'app-update.yml')), false);
+  if (process.platform === 'darwin') {
+    assert.ok(fs.statSync(path.join(dir, 'suggestion-backdrop.node')).size > 0);
+  }
 });
 
 test('leaves Windows update configuration to electron-builder', async () => {

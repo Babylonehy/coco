@@ -4,7 +4,10 @@ import { randomUUID } from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import log from 'electron-log';
+import { GRID, makeBackgroundSampler } from './suggestion-background';
+import type { OverlayLayoutOptions } from './suggestion-overlay-layout';
 import { resolveHtmlPath } from './util';
+import attachSuggestionBackdrop from './services/suggestion-backdrop';
 import configureFullscreenCompanionWindow, {
   fullscreenCompanionOptions,
 } from './services/fullscreen-companion-window';
@@ -39,34 +42,20 @@ function toDisplayInfo(display: Display): DisplayInfo {
 
 // Use the existing observation only. Do not capture again or send its path
 // or pixels to the overlay. Expired observations keep the default ink.
-function hasLightBackground(file: string, layout: ComputedOverlayLayout) {
+function readBackground(file: string, layout: ComputedOverlayLayout) {
   const records = process.env.COCO_RECORDS_DIR;
-  if (!records || path.dirname(file) !== path.resolve(records, 'screenshots') ||
-      !/\.(jpg|png)$/i.test(file) || !fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) {
+  if (
+    !records ||
+    path.dirname(file) !== path.resolve(records, 'screenshots') ||
+    !/\.(jpg|png)$/i.test(file) ||
+    !fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()
+  ) {
     return undefined;
   }
   const image = nativeImage.createFromPath(file);
   if (image.isEmpty()) return undefined;
-  const { card, windowBounds } = layout;
-  const w = 48;
-  const h = 32;
-  const pixels = image.resize({ width: w, height: h, quality: 'good' }).toBitmap();
-  let light = 0;
-  let count = 0;
-  for (let y = 0; y < h; y += 1) {
-    const py = ((y + 0.5) * windowBounds.height) / h;
-    if (py < card.y || py >= card.y + card.height) continue;
-    for (let x = 0; x < w; x += 1) {
-      const px = ((x + 0.5) * windowBounds.width) / w;
-      if (px < card.x || px >= card.x + card.width) continue;
-      const i = (y * w + x) * 4;
-      // Electron's native bitmap on macOS and Windows is BGRA.
-      const luma = 0.21 * pixels[i + 2] + 0.72 * pixels[i + 1] + 0.07 * pixels[i];
-      if (luma > 128) light += 1;
-      count += 1;
-    }
-  }
-  return light > count / 2;
+  const pixels = image.resize({ ...GRID, quality: 'good' }).toBitmap();
+  return makeBackgroundSampler(pixels, layout.windowBounds);
 }
 
 export default function createSuggestionOverlay(deps: SuggestionOverlayDeps) {
@@ -78,6 +67,12 @@ export default function createSuggestionOverlay(deps: SuggestionOverlayDeps) {
     height: DEFAULT_OVERLAY_CARD_HEIGHT,
   };
   let isInteractive = false;
+  let options: OverlayLayoutOptions = {};
+  let sample: ReturnType<typeof readBackground>;
+  const releaseBackground = () => {
+    options = {};
+    sample = undefined;
+  };
 
   const readDisplays = () => {
     const primary = deps.getPrimaryDisplay
@@ -143,6 +138,7 @@ export default function createSuggestionOverlay(deps: SuggestionOverlayDeps) {
     }
 
     configureFullscreenCompanionWindow(win);
+    attachSuggestionBackdrop(win);
     setClickThrough(win, false);
 
     const url = `${resolveHtmlPath('index.html')}?view=suggestion-overlay`;
@@ -173,6 +169,7 @@ export default function createSuggestionOverlay(deps: SuggestionOverlayDeps) {
       overlayWindow = null;
       activePayload = null;
       activeLayout = null;
+      releaseBackground();
       isInteractive = false;
     });
 
@@ -196,14 +193,31 @@ export default function createSuggestionOverlay(deps: SuggestionOverlayDeps) {
     const { all, primary } = readDisplays();
     // Normalized coordinates are relative to the captured monitor. Sensing
     // embeds its CoreGraphics display ID in the screenshot filename.
-    const displayId = observationImage?.match(/_monitor-display_id-(\d+)_/)?.[1];
+    const displayId = observationImage?.match(
+      /_monitor-display_id-(\d+)_/,
+    )?.[1];
     const display = displayId && all.find((d) => String(d.id) === displayId);
     if (display && payload.target && !payload.target.display_bounds) {
       payload.target = { ...payload.target, display_bounds: display.bounds };
     }
-    const layout = computeOverlayLayout(payload.target, all, primary, cardSize);
-    if (observationImage && layout.connector) {
-      payload.lightBackground = hasLightBackground(observationImage, layout);
+    // Freeze the pointer at arrival so moving to read the hint won't chase it.
+    releaseBackground();
+    options = { cursor: screen.getCursorScreenPoint?.() };
+    const place = () =>
+      computeOverlayLayout(payload.target, all, primary, cardSize, options);
+    let layout = place();
+    if (
+      observationImage &&
+      (!displayId || displayId === String(layout.displayId))
+    ) {
+      const background = readBackground(observationImage, layout);
+      if (background) {
+        sample = background;
+        options.backgroundCost = (card) => background(card).cost;
+        layout = place();
+        payload.lightBackground =
+          background(layout.card).light ?? payload.lightBackground;
+      }
     }
 
     const reusing = Boolean(overlayWindow && !overlayWindow.isDestroyed());
@@ -228,6 +242,7 @@ export default function createSuggestionOverlay(deps: SuggestionOverlayDeps) {
     const previous = activePayload;
     activePayload = null;
     activeLayout = null;
+    releaseBackground();
     if (overlayWindow && !overlayWindow.isDestroyed()) {
       setClickThrough(overlayWindow, false);
       overlayWindow.hide();
@@ -284,10 +299,17 @@ export default function createSuggestionOverlay(deps: SuggestionOverlayDeps) {
         all,
         primary,
         cardSize,
+        options,
       );
       activeLayout = layout;
       syncWindowBounds(overlayWindow, layout);
-      overlayWindow.webContents.send('suggestion-overlay-layout', { layout });
+      const lightBackground = sample?.(layout.card).light;
+      if (lightBackground !== undefined)
+        activePayload.lightBackground = lightBackground;
+      overlayWindow.webContents.send('suggestion-overlay-layout', {
+        layout,
+        lightBackground,
+      });
     },
   );
 
@@ -299,18 +321,21 @@ export default function createSuggestionOverlay(deps: SuggestionOverlayDeps) {
   });
 
   deps.ipc.removeAllListeners('suggestion-overlay-dismiss');
-  deps.ipc.on('suggestion-overlay-dismiss', (event, target?: { id?: string }) => {
-    if (target?.id && target.id !== activePayload?.id) return;
-    if (
-      overlayWindow &&
-      !overlayWindow.isDestroyed() &&
-      event?.sender &&
-      event.sender !== overlayWindow.webContents
-    ) {
-      return;
-    }
-    dismissOverlay();
-  });
+  deps.ipc.on(
+    'suggestion-overlay-dismiss',
+    (event, target?: { id?: string }) => {
+      if (target?.id && target.id !== activePayload?.id) return;
+      if (
+        overlayWindow &&
+        !overlayWindow.isDestroyed() &&
+        event?.sender &&
+        event.sender !== overlayWindow.webContents
+      ) {
+        return;
+      }
+      dismissOverlay();
+    },
+  );
 
   deps.ipc.removeHandler('suggestion-overlay-copy');
   deps.ipc.handle(

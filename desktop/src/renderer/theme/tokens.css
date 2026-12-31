@@ -5,13 +5,13 @@
 
   --coco-font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --coco-text-caption: 12px;
-  --coco-text-secondary: 13px;
-  --coco-text-control: 14px;
-  --coco-text-body: 16px;
-  --coco-text-lead: 18px;
-  --coco-text-section: 20px;
-  --coco-text-title: 28px;
-  --coco-text-display: 36px;
+  --coco-text-secondary: 12px;
+  --coco-text-control: 13px;
+  --coco-text-body: 14px;
+  --coco-text-lead: 16px;
+  --coco-text-section: 18px;
+  --coco-text-title: 24px;
+  --coco-text-display: 30px;
   --coco-leading-body: 1.5;
   --coco-leading-control: 1.4;
   --coco-leading-heading: 1.25;

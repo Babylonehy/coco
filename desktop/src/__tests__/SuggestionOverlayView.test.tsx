@@ -84,6 +84,10 @@ describe('SuggestionOverlayView', () => {
     const card = screen.getByTestId('suggestion-overlay-card');
     expect(card).toHaveStyle({ left: '468px', top: '180px', width: '340px' });
     expect(card).toHaveClass('floating-suggestion');
+    const backdrop = card.querySelector('.suggestion-backdrop');
+    expect(backdrop).toHaveAttribute('aria-hidden', 'true');
+    expect(backdrop).toBeEmptyDOMElement();
+    expect(arrow.querySelector('.suggestion-backdrop')).toBeNull();
     act(() => {
       listeners.get('suggestion-overlay-show')?.({
         payload: { ...basePayload, message: 'Inline text\n\n---\n\n![image](example.png)' },

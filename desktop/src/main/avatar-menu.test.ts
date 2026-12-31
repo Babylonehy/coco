@@ -10,10 +10,7 @@ it('shares the avatar navigation order and routes each tray shortcut', () => {
     'open-chat-settings': jest.fn(),
   };
   const items = cocoNavigationItems(actions);
-  expect(items.map(({ label }) => label)).toEqual([
-    'Open Chat',
-    'Settings',
-  ]);
+  expect(items.map(({ label }) => label)).toEqual(['Open Chat', 'Settings']);
   items.forEach((item) => (item.click as () => void)());
   Object.values(actions).forEach((action) =>
     expect(action).toHaveBeenCalledTimes(1),
@@ -38,26 +35,32 @@ describe('placeAvatarMenu', () => {
   const workArea = { x: 0, y: 25, width: 1440, height: 875 };
   const menu = { width: 164, height: 254 };
 
-  it('opens above Coco, right-aligned as before', () => {
-    expect(placeAvatarMenu({ x: 700, y: 500 }, menu, workArea)).toEqual({
-      x: 700 + 148 - 164,
-      y: 500 + 25 - 254,
+  it('opens above the visible avatar, aligned to its right edge', () => {
+    expect(
+      placeAvatarMenu({ x: 700, y: 500, size: 52 }, menu, workArea),
+    ).toEqual({
+      x: 700 + 52 - 164,
+      y: 500 - 12 - 254,
       below: false,
     });
   });
 
-  it('drops down over Coco when there is no room above', () => {
-    expect(placeAvatarMenu({ x: 700, y: 30 }, menu, workArea)).toEqual({
-      x: 684,
-      y: 86,
+  it('drops below Coco when there is no room above', () => {
+    expect(
+      placeAvatarMenu({ x: 700, y: 30, size: 52 }, menu, workArea),
+    ).toEqual({
+      x: 588,
+      y: 94,
       below: true,
     });
   });
 
   it('keeps the menu on-screen when Coco is partly past a side edge', () => {
-    expect(placeAvatarMenu({ x: -50, y: 500 }, menu, workArea).x).toBe(4);
-    expect(placeAvatarMenu({ x: 1400, y: 500 }, menu, workArea).x).toBe(
-      1440 - 4 - 164,
-    );
+    expect(
+      placeAvatarMenu({ x: -50, y: 500, size: 52 }, menu, workArea).x,
+    ).toBe(4);
+    expect(
+      placeAvatarMenu({ x: 1400, y: 500, size: 52 }, menu, workArea).x,
+    ).toBe(1440 - 4 - 164);
   });
 });

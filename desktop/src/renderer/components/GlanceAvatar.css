@@ -7,7 +7,8 @@
 }
 
 .pet-container > .pet-image.glance-avatar {
-  transform: scale(0.78);
+  /* The transparent PNG has approximately 8% padding on each side. */
+  transform: scale(1.18);
 }
 
 .glance-avatar[data-mood='wait'] {

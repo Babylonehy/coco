@@ -21,6 +21,143 @@ export const DEFAULT_OVERLAY_GAP = 128;
 export interface OverlayLayoutOptions {
   margin?: number;
   gap?: number;
+  /** Pointer position in global logical screen coordinates. */
+  cursor?: Point2D;
+  /** Estimated text or visual clutter, from 0 to 1, in a display-local box. */
+  backgroundCost?: (card: RectBox) => number;
+}
+
+type TargetSide = Exclude<OverlayPlacementSide, 'fallback'>;
+
+interface PlacementCandidate {
+  card: RectBox;
+  side: OverlayPlacementSide;
+  preference: number;
+}
+
+const CURSOR_CLEARANCE = 56;
+const TARGET_CLEARANCE = 12;
+
+function overlapArea(a: RectBox, b: RectBox): number {
+  const width = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x);
+  const height = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
+  return Math.max(0, width) * Math.max(0, height);
+}
+
+function expandBox(box: RectBox, padding: number): RectBox {
+  return {
+    x: box.x - padding,
+    y: box.y - padding,
+    width: box.width + 2 * padding,
+    height: box.height + 2 * padding,
+  };
+}
+
+function choosePlacement(
+  candidates: PlacementCandidate[],
+  display: DisplayInfo,
+  options: OverlayLayoutOptions,
+  focus?: RectBox,
+) {
+  const { cursor, backgroundCost } = options;
+  const work = display.workArea;
+  const cursorBox =
+    cursor &&
+    cursor.x >= work.x &&
+    cursor.x < work.x + work.width &&
+    cursor.y >= work.y &&
+    cursor.y < work.y + work.height
+      ? expandBox(
+          {
+            x: cursor.x - display.bounds.x,
+            y: cursor.y - display.bounds.y,
+            width: 0,
+            height: 0,
+          },
+          CURSOR_CLEARANCE,
+        )
+      : undefined;
+  const safeFocus = focus && expandBox(focus, TARGET_CLEARANCE);
+  // Score the actual clamped positions. The preferred gap is secondary to
+  // keeping the target and the area around the pointer clear.
+  const rated = candidates.map((candidate) => ({
+    ...candidate,
+    targetOverlap: focus ? overlapArea(candidate.card, focus) : 0,
+    pointerOverlap: cursorBox ? overlapArea(candidate.card, cursorBox) : 0,
+    paddingOverlap: safeFocus ? overlapArea(candidate.card, safeFocus) : 0,
+  }));
+  rated.sort(
+    (a, b) =>
+      a.targetOverlap - b.targetOverlap ||
+      a.pointerOverlap - b.pointerOverlap ||
+      a.paddingOverlap - b.paddingOverlap ||
+      a.preference - b.preference,
+  );
+  const best = rated[0];
+
+  if (!backgroundCost) return best;
+
+  let chosen = best;
+  let chosenCost = Infinity;
+  const measured = new Map<string, number>();
+  for (const candidate of rated) {
+    if (
+      candidate.targetOverlap !== best.targetOverlap ||
+      candidate.pointerOverlap !== best.pointerOverlap ||
+      candidate.paddingOverlap !== best.paddingOverlap
+    )
+      break;
+    const { card } = candidate;
+    const key = `${card.x},${card.y}`;
+    let cost = measured.get(key);
+    if (cost === undefined) {
+      const estimate = backgroundCost(card);
+      cost = Number.isFinite(estimate) ? clamp(estimate, 0, 1) : 0;
+      measured.set(key, cost);
+    }
+    const score = cost + candidate.preference;
+    if (score < chosenCost) {
+      chosenCost = score;
+      chosen = candidate;
+    }
+  }
+  return chosen;
+}
+
+function workAreaLocally(display: DisplayInfo): RectBox {
+  return {
+    ...display.workArea,
+    x: display.workArea.x - display.bounds.x,
+    y: display.workArea.y - display.bounds.y,
+  };
+}
+
+function cardPositions(
+  work: RectBox,
+  size: { width: number; height: number },
+  margin: number,
+) {
+  const insetX = Math.min(margin, Math.max(0, (work.width - 1) / 2));
+  const insetY = Math.min(margin, Math.max(0, (work.height - 1) / 2));
+  const width = Math.max(
+    1,
+    Math.min(Math.round(size.width), work.width - 2 * insetX),
+  );
+  const height = Math.max(
+    1,
+    Math.min(Math.round(size.height), work.height - 2 * insetY),
+  );
+  const minX = work.x + insetX;
+  const maxX = work.x + work.width - insetX - width;
+  const minY = work.y + insetY;
+  const maxY = work.y + work.height - insetY - height;
+  const cardAt = (x: number, y: number): RectBox => ({
+    x: Math.round(clamp(x, minX, maxX)),
+    y: Math.round(clamp(y, minY, maxY)),
+    width,
+    height,
+  });
+  return { cardAt, width, height, minX, maxX, minY, maxY };
 }
 
 function isFiniteNumber(value: unknown): value is number {
@@ -44,8 +181,10 @@ function isValidRect(
       rect.width > 0 &&
       rect.height > 0 &&
       (inferRectSpace(rect) !== 'normalized' ||
-        (rect.x >= 0 && rect.y >= 0 &&
-         rect.x + rect.width <= 1 && rect.y + rect.height <= 1)),
+        (rect.x >= 0 &&
+          rect.y >= 0 &&
+          rect.x + rect.width <= 1 &&
+          rect.y + rect.height <= 1)),
   );
 }
 
@@ -53,7 +192,9 @@ function isValidAnchor(
   anchor: OverlayAnchor | null | undefined,
 ): anchor is OverlayAnchor {
   return Boolean(
-    anchor && isFiniteNumber(anchor.x) && isFiniteNumber(anchor.y) &&
+    anchor &&
+      isFiniteNumber(anchor.x) &&
+      isFiniteNumber(anchor.y) &&
       (inferAnchorSpace(anchor) !== 'normalized' ||
         (anchor.x >= 0 && anchor.x <= 1 && anchor.y >= 0 && anchor.y <= 1)),
   );
@@ -281,7 +422,7 @@ function mapAnchorToLocal(
 // Adapted from MiG-NJU/MiniSkydive's SkydiveScreenLabelLayer.leader (Apache-2.0).
 // Use the nearest target edge rather than drawing over the referenced control.
 function buildConnector(
-  side: Exclude<OverlayPlacementSide, 'fallback'>,
+  side: TargetSide,
   focus: RectBox,
   anchor: Point2D,
   card: RectBox,
@@ -317,6 +458,22 @@ function buildConnector(
   return distance >= minShaft ? { from, to } : null;
 }
 
+function measuredSide(
+  preferred: OverlayPlacementSide,
+  focus: RectBox,
+  card: RectBox,
+): OverlayPlacementSide {
+  const fits: Record<TargetSide, boolean> = {
+    right: card.x >= focus.x + focus.width,
+    left: card.x + card.width <= focus.x,
+    bottom: card.y >= focus.y + focus.height,
+    top: card.y + card.height <= focus.y,
+  };
+  if (preferred !== 'fallback' && fits[preferred]) return preferred;
+  const directions = Object.keys(fits) as TargetSide[];
+  return directions.find((side) => fits[side]) ?? 'fallback';
+}
+
 /**
  * Compute overlay window bounds, local target highlight, clamped callout card
  * placement, and SVG connector geometry across multi-display and HiDPI setups.
@@ -343,37 +500,38 @@ export function computeOverlayLayout(
     ? target!.display_bounds
     : null;
 
-  // Fallback when no spatial target coordinates are present: pin top-right of primary workArea.
+  // Without a usable target, stay at a work-area corner away from the cursor.
   if (!validRect && !validAnchor) {
-    const workLocal: RectBox = {
-      x: primaryDisplay.workArea.x - primaryDisplay.bounds.x,
-      y: primaryDisplay.workArea.y - primaryDisplay.bounds.y,
-      width: primaryDisplay.workArea.width,
-      height: primaryDisplay.workArea.height,
-    };
-    const width = Math.min(
-      Math.round(cardSize.width),
-      Math.max(200, workLocal.width - margin * 2),
+    const display = validDisplayBounds
+      ? matchDisplayByBounds(validDisplayBounds, allDisplays, primaryDisplay)
+      : primaryDisplay;
+    const { cardAt, minX, maxX, minY, maxY } = cardPositions(
+      workAreaLocally(display),
+      cardSize,
+      margin,
     );
-    const height = Math.min(
-      Math.round(cardSize.height),
-      Math.max(120, workLocal.height - margin * 2),
+    const corners = [
+      [maxX, minY],
+      [minX, minY],
+      [maxX, maxY],
+      [minX, maxY],
+    ];
+    const { card } = choosePlacement(
+      corners.map(([x, y], i) => ({
+        card: cardAt(x, y),
+        side: 'fallback',
+        preference: i * 0.015,
+      })),
+      display,
+      options,
     );
-    const x = Math.round(
-      clamp(
-        workLocal.x + workLocal.width - width - margin,
-        workLocal.x + margin,
-        workLocal.x + workLocal.width - width - margin,
-      ),
-    );
-    const y = Math.round(workLocal.y + margin);
 
     return {
-      displayId: primaryDisplay.id,
-      windowBounds: { ...primaryDisplay.bounds },
+      displayId: display.id,
+      windowBounds: { ...display.bounds },
       targetRect: null,
       anchor: null,
-      card: { x, y, width, height },
+      card,
       connector: null,
       placement: 'fallback',
       isFallback: true,
@@ -430,100 +588,58 @@ export function computeOverlayLayout(
     height: 16,
   };
 
-  const workLocal: RectBox = {
-    x: matchedDisplay.workArea.x - matchedDisplay.bounds.x,
-    y: matchedDisplay.workArea.y - matchedDisplay.bounds.y,
-    width: matchedDisplay.workArea.width,
-    height: matchedDisplay.workArea.height,
-  };
-
-  const cardWidth = Math.min(
-    Math.round(cardSize.width),
-    Math.max(200, workLocal.width - margin * 2),
+  const { cardAt, width, height, minX, maxX, minY, maxY } = cardPositions(
+    workAreaLocally(matchedDisplay),
+    cardSize,
+    margin,
   );
-  const cardHeight = Math.min(
-    Math.round(cardSize.height),
-    Math.max(120, workLocal.height - margin * 2),
-  );
-
-  const minX = workLocal.x + margin;
-  const maxX = workLocal.x + workLocal.width - margin - cardWidth;
-  const minY = workLocal.y + margin;
-  const maxY = workLocal.y + workLocal.height - margin - cardHeight;
 
   const focusCenterX = focusBox.x + focusBox.width / 2;
   const focusCenterY = focusBox.y + focusBox.height / 2;
-
-  const spaceRight =
-    workLocal.x +
-    workLocal.width -
-    margin -
-    (focusBox.x + focusBox.width + gap);
-  const spaceLeft = focusBox.x - gap - (workLocal.x + margin);
-  const spaceBottom =
-    workLocal.y +
-    workLocal.height -
-    margin -
-    (focusBox.y + focusBox.height + gap);
-  const spaceTop = focusBox.y - gap - (workLocal.y + margin);
-
-  const candidates: Array<{
-    side: Exclude<OverlayPlacementSide, 'fallback'>;
-    fits: boolean;
-    available: number;
-    rawX: number;
-    rawY: number;
-  }> = [
-    {
-      side: 'right',
-      fits: spaceRight >= cardWidth,
-      available: spaceRight,
-      rawX: focusBox.x + focusBox.width + gap,
-      rawY: focusCenterY - cardHeight / 2,
+  // Move sideways along each edge if the centered slot covers the pointer
+  // or busy content. Try the tight slot too when the preferred gap won't fit.
+  const vertical = [focusCenterY - height / 2, minY, maxY];
+  const horizontal = [focusCenterX - width / 2, maxX, minX];
+  const offsets = [...new Set([gap, Math.min(gap, TARGET_CLEARANCE), 0])];
+  const candidates: PlacementCandidate[] = offsets.flatMap(
+    (offset, gapIndex) => {
+      const right = focusBox.x + focusBox.width + offset;
+      const left = focusBox.x - width - offset;
+      const bottom = focusBox.y + focusBox.height + offset;
+      const top = focusBox.y - height - offset;
+      const preference = gapIndex * 0.09;
+      const placements: ReadonlyArray<readonly [TargetSide, RectBox[]]> = [
+        ['right', vertical.map((y) => cardAt(right, y))],
+        ['left', vertical.map((y) => cardAt(left, y))],
+        ['bottom', horizontal.map((x) => cardAt(x, bottom))],
+        ['top', horizontal.map((x) => cardAt(x, top))],
+      ];
+      return placements.flatMap(([side, cards], sideIndex) =>
+        cards.map((card, alignment) => ({
+          card,
+          side,
+          preference:
+            preference + sideIndex * 0.02 + Number(alignment > 0) * 0.08,
+        })),
+      );
     },
-    {
-      side: 'left',
-      fits: spaceLeft >= cardWidth,
-      available: spaceLeft,
-      rawX: focusBox.x - gap - cardWidth,
-      rawY: focusCenterY - cardHeight / 2,
-    },
-    {
-      side: 'bottom',
-      fits: spaceBottom >= cardHeight,
-      available: spaceBottom,
-      rawX: focusCenterX - cardWidth / 2,
-      rawY: focusBox.y + focusBox.height + gap,
-    },
-    {
-      side: 'top',
-      fits: spaceTop >= cardHeight,
-      available: spaceTop,
-      rawX: focusCenterX - cardWidth / 2,
-      rawY: focusBox.y - gap - cardHeight,
-    },
-  ];
-
-  const chosen =
-    candidates.find((c) => c.fits) ??
-    candidates.reduce((best, cur) =>
-      cur.available > best.available ? cur : best,
-    );
-
-  const card: RectBox = {
-    x: Math.round(clamp(chosen.rawX, minX, maxX)),
-    y: Math.round(clamp(chosen.rawY, minY, maxY)),
-    width: cardWidth,
-    height: cardHeight,
-  };
-
-  const point = anchor ?? { x: focusCenterX, y: focusCenterY };
-  const connector = buildConnector(
-    chosen.side,
-    targetRect ?? { ...point, width: 0, height: 0 },
-    point,
-    card,
   );
+  const {
+    card,
+    side: preferred,
+    targetOverlap,
+  } = choosePlacement(candidates, matchedDisplay, options, focusBox);
+  const side = measuredSide(preferred, focusBox, card);
+  const point = anchor ?? { x: focusCenterX, y: focusCenterY };
+  const connectorTarget = targetRect ?? {
+    ...point,
+    width: 0,
+    height: 0,
+  };
+  const connector =
+    targetOverlap === 0 && side !== 'fallback'
+      ? buildConnector(side, connectorTarget, point, card)
+      : null;
 
   return {
     displayId: matchedDisplay.id,
@@ -532,7 +648,7 @@ export function computeOverlayLayout(
     anchor,
     card,
     connector,
-    placement: chosen.side,
+    placement: side,
     isFallback: false,
   };
 }

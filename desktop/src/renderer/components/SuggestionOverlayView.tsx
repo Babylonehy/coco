@@ -4,6 +4,8 @@ import remarkGfm from 'remark-gfm';
 import '../App.css';
 import './SuggestionOverlayView.css';
 import RatingButtons, { type Rating } from './RatingButtons';
+import SuggestionBackdrop from './SuggestionBackdrop';
+import useSuggestionExpiry from './useSuggestionExpiry';
 import {
   resolveOverlayCopyText,
   type ComputedOverlayLayout,
@@ -164,6 +166,11 @@ export function SuggestionOverlayCanvas({
         onMouseEnter={() => onInteractiveChange?.(true)}
         onMouseLeave={() => onInteractiveChange?.(false)}
       >
+        <SuggestionBackdrop
+          left={layout.card.x + dx}
+          top={layout.card.y + dy}
+          light={payload.lightBackground === true}
+        />
         <div className="suggestion-overlay-header">
           <h2 className="suggestion-overlay-title">
             {payload.title || 'Coco suggestion'}
@@ -256,11 +263,23 @@ export default function SuggestionOverlayView() {
     const removeLayout = ipc?.on(
       'suggestion-overlay-layout',
       (raw: unknown) => {
-        const nextLayout = (
-          raw as { layout?: ComputedOverlayLayout } | undefined
-        )?.layout;
-        if (!nextLayout) return;
-        setState((prev) => (prev ? { ...prev, layout: nextLayout } : prev));
+        const next = raw as {
+          layout: ComputedOverlayLayout;
+          lightBackground?: boolean;
+        };
+        if (!next?.layout) return;
+        setState((prev) =>
+          prev
+            ? {
+                layout: next.layout,
+                payload: {
+                  ...prev.payload,
+                  lightBackground:
+                    next.lightBackground ?? prev.payload.lightBackground,
+                },
+              }
+            : prev,
+        );
       },
     );
 
@@ -286,12 +305,27 @@ export default function SuggestionOverlayView() {
     };
   }, [activeId]);
 
+  const dismissOverlay = (id: string) => {
+    const ipc = window.electron?.ipcRenderer;
+    ipc?.sendMessage('suggestion-overlay-pointer', { interactive: false });
+    ipc?.sendMessage('suggestion-overlay-dismiss', { id });
+    setState((current) => (current?.payload.id === id ? null : current));
+  };
+  const hoverExpiry = useSuggestionExpiry(
+    state && !state.payload.keepOpen ? state.payload.id : null,
+    '.suggestion-overlay-card',
+    () => {
+      if (activeId !== null) dismissOverlay(activeId);
+    },
+  );
+
   if (!state) return null;
 
   const { payload, layout } = state;
   const ipc = window.electron?.ipcRenderer;
 
   const handleInteractiveChange = (interactive: boolean) => {
+    hoverExpiry(interactive);
     ipc?.sendMessage('suggestion-overlay-pointer', { interactive });
   };
 
@@ -327,12 +361,6 @@ export default function SuggestionOverlayView() {
     }
   };
 
-  const closeOverlay = () => {
-    ipc?.sendMessage('suggestion-overlay-pointer', { interactive: false });
-    ipc?.sendMessage('suggestion-overlay-dismiss', { id: payload.id });
-    setState(null);
-  };
-
   const handleRate = (nextRating: Rating) => {
     ipc?.sendMessage('training-feedback', {
       kind: nextRating === 'up' ? 'thumbs_up' : 'thumbs_down',
@@ -351,7 +379,7 @@ export default function SuggestionOverlayView() {
         surface: 'overlay',
       });
     }
-    closeOverlay();
+    dismissOverlay(payload.id);
   };
 
   const handleDismiss = () => {
@@ -364,7 +392,7 @@ export default function SuggestionOverlayView() {
         text: payload.rawObservation ?? null,
       });
     }
-    closeOverlay();
+    dismissOverlay(payload.id);
   };
 
   const handleChatAbout = payload.suggestion

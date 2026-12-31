@@ -1,35 +1,32 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
+import { draggedAvatarSize } from '../../shared/avatar-size';
 import { hitsPet, imageMask } from './pet-hit-test';
 
-export default function usePetPointer() {
+export default function usePetPointer(
+  size: number,
+  setSize: (next: number) => void,
+) {
+  const currentSize = useRef(size);
+  currentSize.current = size;
   useEffect(() => {
     const ipc = window.electron?.ipcRenderer;
-    let captured: HTMLElement | null = null;
-    let pointerId = 0;
+    let captured: {
+      element: HTMLElement;
+      pointerId: number;
+      resize: { x: number; y: number; size: number } | null;
+    } | null = null;
     let lastInside: boolean | undefined;
-    const foxHit = (x: number, y: number) => {
+    const avatarHit = (x: number, y: number) => {
       const img = document.querySelector<HTMLImageElement>('#pet-image');
       if (!img) return false;
       const mask = imageMask(img);
       return Boolean(mask && hitsPet(mask, img.getBoundingClientRect(), x, y));
     };
     const update = (x: number, y: number) => {
-      const button = document.querySelector<HTMLElement>(
-        '.pet-actions-trigger',
-      );
-      const rect = button?.getBoundingClientRect();
-      const visible =
-        button &&
-        Number(getComputedStyle(button).opacity) > 0 &&
-        getComputedStyle(button).visibility !== 'hidden';
-      const controlHit =
-        visible &&
-        rect &&
-        x >= rect.left &&
-        x < rect.right &&
-        y >= rect.top &&
-        y < rect.bottom;
-      const inside = Boolean(captured || controlHit || foxHit(x, y));
+      const control = document
+        .elementFromPoint(x, y)
+        ?.closest('.pet-actions-trigger, .pet-resize-grip');
+      const inside = Boolean(captured || control || avatarHit(x, y));
       if (inside !== lastInside) {
         ipc?.sendMessage('avatar-pointer', { inside });
         lastInside = inside;
@@ -46,26 +43,41 @@ export default function usePetPointer() {
         event.button !== 0 ||
         !(event.target instanceof HTMLElement) ||
         event.target.closest('button') ||
-        !foxHit(event.clientX, event.clientY)
+        captured
       )
         return;
-      captured = event.target;
-      pointerId = event.pointerId;
-      captured.setPointerCapture(pointerId);
-      ipc?.sendMessage('avatar-pointer-drag', { phase: 'start' });
+      const resize = event.target.matches('.pet-resize-grip')
+        ? { x: event.clientX, y: event.clientY, size: currentSize.current }
+        : null;
+      if (!resize && !avatarHit(event.clientX, event.clientY)) return;
+      captured = { element: event.target, pointerId: event.pointerId, resize };
+      event.target.setPointerCapture(event.pointerId);
+      if (!resize) ipc?.sendMessage('avatar-pointer-drag', { phase: 'start' });
       event.preventDefault();
     };
     const move = (event: PointerEvent) => {
-      if (captured) ipc?.sendMessage('avatar-pointer-drag', { phase: 'move' });
+      if (captured && event.pointerId === captured.pointerId) {
+        const { resize } = captured;
+        if (resize) {
+          const next = draggedAvatarSize(
+            resize.size,
+            event.clientX - resize.x,
+            event.clientY - resize.y,
+          );
+          if (next !== currentSize.current) setSize(next);
+        } else {
+          ipc?.sendMessage('avatar-pointer-drag', { phase: 'move' });
+        }
+      }
       update(event.clientX, event.clientY);
     };
     const end = () => {
       if (!captured) return;
-      const element = captured;
+      const { element, pointerId, resize } = captured;
       captured = null;
       if (element.hasPointerCapture(pointerId))
         element.releasePointerCapture(pointerId);
-      ipc?.sendMessage('avatar-pointer-drag', { phase: 'end' });
+      if (!resize) ipc?.sendMessage('avatar-pointer-drag', { phase: 'end' });
       lastInside = undefined;
     };
     window.addEventListener('pointerdown', down);
@@ -85,5 +97,5 @@ export default function usePetPointer() {
       window.removeEventListener('lostpointercapture', end);
       window.removeEventListener('blur', end);
     };
-  }, []);
+  }, [setSize]);
 }

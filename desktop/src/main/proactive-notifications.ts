@@ -3,6 +3,7 @@ import type { IpcMain } from 'electron';
 import { randomUUID } from 'crypto';
 import log from 'electron-log';
 import { resolveHtmlPath } from './util';
+import attachSuggestionBackdrop from './services/suggestion-backdrop';
 import configureFullscreenCompanionWindow, { fullscreenCompanionOptions } from './services/fullscreen-companion-window';
 import type { InstantSuggestion, ChatSeed } from './proactive-types';
 interface Dependencies {
@@ -139,6 +140,7 @@ export default function createProactiveNotifications(deps: Dependencies) {
     });
 
     configureFullscreenCompanionWindow(notificationWindow);
+    attachSuggestionBackdrop(notificationWindow);
     const url = `${resolveHtmlPath('index.html')}?view=notification`;
     notificationWindow.loadURL(url);
 

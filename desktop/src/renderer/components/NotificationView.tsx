@@ -8,6 +8,8 @@ import rehypeKatex from 'rehype-katex';
 import 'katex/dist/katex.min.css';
 import type { InstantSuggestion } from './observation-types';
 import RatingButtons from './RatingButtons';
+import SuggestionBackdrop from './SuggestionBackdrop';
+import useSuggestionExpiry from './useSuggestionExpiry';
 import {
   buildFrameworkOverview,
   buildSuggestionExplanation,
@@ -409,6 +411,7 @@ export function NotificationBubble({
       onMouseEnter={() => onHoverChange?.(true)}
       onMouseLeave={() => onHoverChange?.(false)}
     >
+      {(isSuggestionPreview || isRevealedSuggestion) && <SuggestionBackdrop />}
       <div className="toast-header">
         <div className="toast-brand">
           <span className="toast-brand-dot" />
@@ -655,6 +658,22 @@ export default function NotificationView() {
     return () => cancelAnimationFrame(frame);
   }, [fitsToContent, payload, frameworkPage, expanded]);
 
+  const hoverExpiry = useSuggestionExpiry(
+    visible &&
+      payload?.notifType === 'proactive-suggestion' &&
+      !payload.sessionInvite &&
+      !loadingSuggestion &&
+      !expanded &&
+      frameworkPage === 0
+      ? payload
+      : null,
+    '.notification-root .toast-card',
+    () => {
+      setVisible(false);
+      window.close();
+    },
+  );
+
   if (!visible || !payload) return null;
 
   const ipc = window.electron?.ipcRenderer;
@@ -821,6 +840,7 @@ export default function NotificationView() {
   };
 
   const handleHoverChange = (hovered: boolean) => {
+    hoverExpiry(hovered);
     ipc?.sendMessage('notification-hover-state', { hovered });
   };
 

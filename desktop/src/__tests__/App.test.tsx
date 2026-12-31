@@ -331,6 +331,21 @@ describe('App', () => {
     );
   });
 
+  it('syncs the size across windows and supports keyboard resizing', () => {
+    const { listeners, sendMessage } = setupMenuIpc();
+    render(<App />);
+    const grip = screen.getByRole('slider', { name: 'Resize desktop avatar' });
+    expect(grip).toHaveAttribute('aria-valuenow', '52');
+    act(() => listeners.get('avatar-size-changed')?.(77));
+    expect(grip).toHaveAttribute('aria-valuenow', '77');
+    fireEvent.keyDown(grip, { key: 'ArrowLeft' });
+    expect(sendMessage).toHaveBeenCalledWith('set-avatar-size', 76);
+    fireEvent.keyDown(grip, { key: 'Home' });
+    expect(grip).toHaveAttribute('aria-valuenow', '28');
+    fireEvent.keyDown(grip, { key: 'End' });
+    expect(grip).toHaveAttribute('aria-valuenow', '128');
+  });
+
   it('hides the ••• trigger while Coco is dragged', () => {
     const { listeners } = setupMenuIpc();
     render(<App />);
