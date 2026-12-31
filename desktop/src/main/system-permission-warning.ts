@@ -56,7 +56,7 @@ export const getSystemPermissionWarning = (
     message: 'Coco needs permission to observe your activity.',
     detail: `${requirements.join(
       ' and ',
-    )} ${requirements.length === 1 ? 'is' : 'are'} not enabled. Without these permissions, History and proactive suggestions will not update. Open Screen Recording also requests macOS consent when needed; no screen image is saved by this permission check. If Coco Learn is missing from the list, use + to add it from Applications. Enable access, then quit and reopen Coco Learn. Missing permissions are shown under Coco Health in Settings.`,
+    )} ${requirements.length === 1 ? 'is' : 'are'} not enabled. Without these permissions, History and proactive suggestions will not update. Open Screen Recording also requests macOS consent when needed; no screen image is saved by this permission check. If Coco Glance is missing from the list, use + to add it from Applications. Enable access, then quit and reopen Coco Glance. Missing permissions are shown under Coco Glance Health in Settings.`,
     settingsTargets,
   };
 };
@@ -109,11 +109,11 @@ export const systemPermissionExplanation = (
 ): string => {
   switch (target) {
     case 'accessibility':
-      return 'Coco Learn uses Accessibility access to detect keyboard and mouse activity so it can understand when your task changes. Raw keyboard and mouse activity is processed locally and is not uploaded or sent to a model.';
+      return 'Coco Glance uses Accessibility access to detect keyboard and mouse activity so it can understand when your task changes. Raw keyboard and mouse activity is processed locally and is not uploaded or sent to a model.';
     case 'input-monitoring':
-      return 'Coco Learn uses Input Monitoring access to detect keyboard activity so it can understand when your task changes. Raw keyboard activity is processed locally and is not uploaded or sent to a model.';
+      return 'Coco Glance uses Input Monitoring access to detect keyboard activity so it can understand when your task changes. Raw keyboard activity is processed locally and is not uploaded or sent to a model.';
     case 'screen-recording':
-      return 'Coco Learn uses screenshots to understand your current task and offer relevant assistance. Screenshots are deleted after processing and are not collected.';
+      return 'Coco Glance uses screenshots to understand your current task and offer relevant assistance. Screenshots may be sent to your selected model provider. Searchable screenshot history is optional.';
     default: {
       const exhaustive: never = target;
       return exhaustive;

@@ -1,8 +1,7 @@
 import { LearnedPreferences, ObserverContext, type ActivePersonalizationMemory } from './PersonalizationKnowledge';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import sleepImage from '../../../assets/sleep1.png';
-import trainingAnimation from '../../../assets/training.gif';
+import glance from '../../../assets/glance.png';
 import { AnimatedCocoGif } from './CocoGifControls';
 import useProvisionalDiscovery from './useProvisionalDiscovery';
 import './PersonalizationCenter.css';
@@ -153,18 +152,20 @@ function PersonalizationCoco({
   if (state === 'training') {
     return (
       <img
-        className="personalization-coco personalization-coco--training"
-        src={trainingAnimation}
-        alt="Coco training"
+        className="personalization-coco glance-avatar"
+        data-mood="tool"
+        src={glance}
+        alt="Coco Glance training"
         draggable={false}
       />
     );
   }
   return (
     <img
-      className="personalization-coco personalization-coco--sleeping"
-      src={sleepImage}
-      alt="Coco sleeping"
+      className="personalization-coco glance-avatar"
+      data-mood="sleep"
+      src={glance}
+      alt="Coco Glance sleeping"
       draggable={false}
     />
   );

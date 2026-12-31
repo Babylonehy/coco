@@ -175,26 +175,28 @@ ipcMain.on(
   },
 );
 
-registerPiProvider(() => agentRuns.busy, () => agentRuns.dispose());
-registerMcpConnections(() => agentRuns.busy, () => agentRuns.dispose());
-const piBridgeToken = randomUUID();
-process.env.COCO_PI_BRIDGE_TOKEN = piBridgeToken;
-
-app.setName('coco');
+// Keep the existing profile and Chromium session across the display-name change.
+const developmentUserDataDir = !app.isPackaged
+  ? process.env.COCO_DESKTOP_USER_DATA_DIR?.trim()
+  : undefined;
+const profileDirectory = developmentUserDataDir
+  ? path.resolve(developmentUserDataDir)
+  : path.join(app.getPath('appData'), 'coco');
+fs.mkdirSync(profileDirectory, { recursive: true });
+app.setPath('userData', profileDirectory);
+app.setPath('sessionData', profileDirectory);
+app.setName('Coco Glance');
+if (process.platform === 'darwin' && app.isPackaged) {
+  app.setAppLogsPath(path.join(app.getPath('home'), 'Library', 'Logs', 'coco'));
+}
 
 const hasSingleInstanceLock = app.requestSingleInstanceLock();
 if (!hasSingleInstanceLock) app.quit();
 
-// A dedicated development override makes first-launch testing reliable through
-// npm's nested webpack/electronmon process tree. Chromium's --user-data-dir
-// flag is not consistently forwarded by every npm/shell combination.
-const developmentUserDataDir = process.env.COCO_DESKTOP_USER_DATA_DIR?.trim();
-if (!app.isPackaged && developmentUserDataDir) {
-  const resolvedUserDataDir = path.resolve(developmentUserDataDir);
-  fs.mkdirSync(resolvedUserDataDir, { recursive: true });
-  app.setPath('userData', resolvedUserDataDir);
-  log.info(`[Development] userData override: ${resolvedUserDataDir}`);
-}
+registerPiProvider(() => agentRuns.busy, () => agentRuns.dispose());
+registerMcpConnections(() => agentRuns.busy, () => agentRuns.dispose());
+const piBridgeToken = randomUUID();
+process.env.COCO_PI_BRIDGE_TOKEN = piBridgeToken;
 
 if (app.isPackaged) {
   // Packaged: read .env from the user-data folder (e.g. ~/Library/Application
@@ -566,7 +568,7 @@ ipcMain.handle(
     if (agentRuns.has(sessionId))
       throw new Error('Stop the current run before changing folders.');
     const result = await dialog.showOpenDialog({
-      title: 'Choose a folder for Coco to read and edit',
+      title: 'Choose a folder for Coco Glance to read and edit',
       defaultPath: agentDirectory(sessionId),
       properties: ['openDirectory', 'createDirectory'],
     });
@@ -2025,7 +2027,7 @@ function createTray(): void {
   const pendingSetup = setupPending();
   const sleeping = isCocoSleeping();
   tray.setToolTip(
-    pendingSetup ? 'Coco' : `Coco — ${sleeping ? 'Sleeping' : 'Awake'}`,
+    pendingSetup ? 'Coco Glance' : `Coco Glance — ${sleeping ? 'Sleeping' : 'Awake'}`,
   );
   tray.setContextMenu(
     Menu.buildFromTemplate(pendingSetup ? [
@@ -2041,7 +2043,7 @@ function createTray(): void {
         enabled: false,
       },
       {
-        label: sleeping ? 'Wake Coco' : 'Put Coco to Sleep',
+        label: sleeping ? 'Wake Coco Glance' : 'Put Coco Glance to Sleep',
         click: () => {
           // Function declaration is intentionally below the tray setup.
           // eslint-disable-next-line no-use-before-define

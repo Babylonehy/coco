@@ -34,7 +34,7 @@ describe('deferred suggestion context', () => {
     expect(screen.getByPlaceholderText(/Ask Coco/)).toBeInTheDocument();
   });
 
-  it('shows only missing macOS permissions in Coco Health', async () => {
+  it('shows only missing macOS permissions in Coco Glance Health', async () => {
     const invoke = jest.fn(async (channel: string) => {
       if (channel === 'get-system-permissions') {
         return {
@@ -65,7 +65,7 @@ describe('deferred suggestion context', () => {
       screen.getByRole('button', { name: 'Health' }),
     );
 
-    expect(await screen.findByText('Coco Health')).toBeInTheDocument();
+    expect(await screen.findByText('Coco Glance Health')).toBeInTheDocument();
     expect(
       await screen.findByText('Accessibility permission required'),
     ).toBeInTheDocument();
@@ -292,7 +292,7 @@ describe('deferred suggestion context', () => {
     fireEvent.click(
       screen.getByRole('button', { name: 'Health' }),
     );
-    expect(screen.getByText('Coco Health')).toBeInTheDocument();
+    expect(screen.getByText('Coco Glance Health')).toBeInTheDocument();
     expect(
       await screen.findAllByText(/No model configuration was found/),
     ).toHaveLength(2);
@@ -408,7 +408,7 @@ describe('deferred suggestion context', () => {
     expect(
       screen.getByRole('heading', { name: 'Models & providers' }),
     ).toBeInTheDocument();
-    expect(screen.getByText('Coco Health')).toBeInTheDocument();
+    expect(screen.getByText('Coco Glance Health')).toBeInTheDocument();
   });
 
   it('opens and resumes a past conversation from the hover sidebar', async () => {

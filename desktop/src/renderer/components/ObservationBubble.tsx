@@ -280,8 +280,7 @@ export default function ObservationBubble({
 
       {helpTipOpen && (
         <p className="bubble-help-tip">
-          No proactive suggestion right now. If you still need help, click me
-          (the fox) to open the chat.
+          No suggestion right now. Click the Coco Glance icon to open chat.
         </p>
       )}
 

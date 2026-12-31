@@ -187,8 +187,8 @@ export class DesktopAppUpdater {
       if (!this.manualCheck) return;
       this.showMessageBox({
         type: 'info',
-        title: 'Coco is up to date',
-        message: `Coco ${this.currentVersion()} is the newest version.`,
+        title: 'Coco Glance is up to date',
+        message: `Coco Glance ${this.currentVersion()} is the newest version.`,
         buttons: ['OK'],
       }).catch((error) =>
         this.logger.error(`[Updater] Could not show update status: ${error}`),
@@ -263,11 +263,11 @@ export class DesktopAppUpdater {
     }
     const releaseNotes = formatReleaseNotes(info.releaseNotes);
     const downloadQuestion =
-      'Download it now? Coco will keep running while the update downloads.';
+      'Download it now? Coco Glance will keep running while the update downloads.';
     const { response } = await this.showMessageBox({
       type: 'info',
-      title: 'A Coco update is available',
-      message: `Coco ${info.version} is available.`,
+      title: 'A Coco Glance update is available',
+      message: `Coco Glance ${info.version} is available.`,
       detail: releaseNotes
         ? `What's new:\n\n${releaseNotes}\n\n${downloadQuestion}`
         : downloadQuestion,
@@ -285,8 +285,8 @@ export class DesktopAppUpdater {
     this.activeDownloadVersion = info.version;
     this.lastProgressBucket = -1;
     this.showNotification(
-      `Downloading Coco ${info.version}`,
-      'Coco will let you know when the update is ready to install.',
+      `Downloading Coco Glance ${info.version}`,
+      'Coco Glance will let you know when the update is ready to install.',
     );
     try {
       await this.updater.downloadUpdate();
@@ -301,15 +301,15 @@ export class DesktopAppUpdater {
     this.handledDownloads.add(info.version);
     this.activeDownloadVersion = null;
     this.showNotification(
-      `Coco ${info.version} is ready`,
-      'Restart Coco to finish installing the update.',
+      `Coco Glance ${info.version} is ready`,
+      'Restart Coco Glance to finish installing the update.',
     );
     const { response } = await this.showMessageBox({
       type: 'info',
       title: 'Update ready to install',
-      message: `Coco ${info.version} has been downloaded.`,
+      message: `Coco Glance ${info.version} has been downloaded.`,
       detail:
-        'Restart now to install it, or choose Later and it will install when Coco quits.',
+        'Restart now to install it, or choose Later and it will install when Coco Glance quits.',
       buttons: ['Restart and Install', 'Later'],
       defaultId: 0,
       cancelId: 1,
@@ -328,8 +328,8 @@ export class DesktopAppUpdater {
     await this.showMessageBox({
       type: 'error',
       title: failedDownload
-        ? 'Coco could not download the update'
-        : 'Coco could not check for updates',
+        ? 'Coco Glance could not download the update'
+        : 'Coco Glance could not check for updates',
       message: 'Please check your internet connection and try again later.',
       buttons: ['OK'],
     });

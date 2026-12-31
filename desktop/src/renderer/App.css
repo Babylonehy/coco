@@ -34,14 +34,7 @@
   user-select: none;
   -webkit-user-select: none;
   -webkit-app-region: no-drag;
-  /* Animated packs use a shared canvas scale. Individual source images have
-     different transparent bounds, so the awake sprite is normalized below. */
-  transform: scale(0.9);
   transition: transform 250ms ease;
-}
-
-.pet-image.pet-image-awake {
-  transform: scale(0.78);
 }
 
 .pet-drag-hint {

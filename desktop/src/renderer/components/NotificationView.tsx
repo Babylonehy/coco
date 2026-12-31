@@ -412,7 +412,7 @@ export function NotificationBubble({
       <div className="toast-header">
         <div className="toast-brand">
           <span className="toast-brand-dot" />
-          <span className="toast-brand-name">Coco</span>
+          <span className="toast-brand-name">Coco Glance</span>
         </div>
         <div className="toast-header-actions">
           {adjustable && !isSuggestionPreview && (

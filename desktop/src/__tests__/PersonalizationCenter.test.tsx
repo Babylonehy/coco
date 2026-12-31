@@ -137,7 +137,7 @@ describe('PersonalizationCenter', () => {
         waitingForReview={false}
       />,
     );
-    expect(screen.getByAltText('Coco sleeping')).toBeInTheDocument();
+    expect(screen.getByAltText('Coco Glance sleeping')).toBeInTheDocument();
 
     rerender(
       <PersonalizationStatusPanel
@@ -148,7 +148,7 @@ describe('PersonalizationCenter', () => {
         waitingForReview={false}
       />,
     );
-    expect(screen.getByAltText('Coco training')).toBeInTheDocument();
+    expect(screen.getByAltText('Coco Glance training')).toBeInTheDocument();
 
     rerender(
       <PersonalizationStatusPanel
@@ -159,7 +159,7 @@ describe('PersonalizationCenter', () => {
         waitingForReview
       />,
     );
-    expect(screen.getByAltText('Waiting Coco')).toBeInTheDocument();
+    expect(screen.getByAltText('Coco Glance waiting')).toBeInTheDocument();
   });
 
   it.each([1, 2])('shows %i successful updates in the personalization panel', async (count) => {
@@ -198,7 +198,7 @@ describe('PersonalizationCenter', () => {
       await screen.findByLabelText('Summarize: current'),
     ).toBeInTheDocument();
     expect(screen.queryByText('Just learned')).not.toBeInTheDocument();
-    expect(screen.getByAltText('Coco training').parentElement).not.toHaveClass(
+    expect(screen.getByAltText('Coco Glance training').parentElement).not.toHaveClass(
       'personalization-run-animation--discovered',
     );
   });
@@ -315,7 +315,7 @@ describe('PersonalizationCenter', () => {
     expect(
       screen.getByText('Lead with a concise explanation.'),
     ).toBeInTheDocument();
-    expect(screen.getByAltText('Coco training').parentElement).toHaveClass(
+    expect(screen.getByAltText('Coco Glance training').parentElement).toHaveClass(
       'personalization-run-animation--discovered',
     );
     fireEvent.click(

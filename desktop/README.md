@@ -85,7 +85,7 @@ desktop/
 │   ├── configs/                       # Webpack configs (main, renderer, preload, DLL)
 │   └── scripts/                       # Build helpers (Python bundling and service copy)
 │
-├── assets/                            # App icons and pet sprite images
+├── assets/                            # App icons and avatar artwork
 └── release/
     ├── app/                           # electron-builder app directory (prod entry point)
     └── build/                         # Packaged installers (DMG, NSIS, AppImage)
@@ -203,32 +203,34 @@ Signing and notarization checkpoints allow failed jobs to resume within the same
 workflow run.
 
 Successful runs publish installers, blockmaps, and stable update metadata to
-`collaborative-agents/coco`. macOS (Apple Silicon) uses `latest-mac.yml`;
+`Babylonehy/coco-glance`. macOS (Apple Silicon) uses `latest-mac.yml`;
 Windows uses `latest.yml`. The assembly step validates every
 update file's checksum before publication. Packaged apps check GitHub Releases
 for updates. Running the workflow publishes a public release; local
 `npm run package` builds installers without publishing.
 
-### Updating the local coco Fixed build on Apple silicon
+### Updating Coco Glance on Apple silicon
 
-The local build retains the name `coco Fixed.app`. It lives next to the
-repository directory, at `../../coco Fixed.app` relative to `desktop/`.
+The local build is named `Coco Glance.app`. It lives next to the
+repository directory, at `../../Coco Glance.app` relative to `desktop/`.
 Run all commands below from `desktop/` after completing the
-[source setup](../README.md#从源码启动).
+[source setup](../README.md#run-from-source).
 
 **First install.** Build the services, create the dedicated signing identity
 once and package a candidate. Set a new password in the system dialog.
-The version below matches the local fork's v0.2.1 baseline.
+The version below matches the local v0.2.2 release.
 
 ```sh
 uv run --no-project npm run build:services
 uv run --no-project /bin/bash scripts/create-fixed-signer.sh
-COCO_FIXED_VERSION=0.2.1 uv run --no-project npm run package:fixed
+COCO_FIXED_VERSION=0.2.2 uv run --no-project npm run package:fixed
 ```
 
 The last line prints the verified candidate path. For a fresh installation,
-move that `coco.app` next to the repository and name it `coco Fixed.app`.
+move `Coco Glance.app` next to the repository.
 If there is already a copy there, use the update or migration path below.
+
+**Upgrading from coco Fixed.** Leave the existing `coco Fixed.app` next to the repository. The updater detects that path, checks the original certificate and bundle ID and renames the new copy to `Coco Glance.app`. If both names exist, the updater stops. Keep the original signing keychain.
 
 **Subsequent updates.** Quit the installed app and run the following.
 
@@ -302,9 +304,9 @@ submits the app through Apple notary service, and staples the accepted ticket.
 After packaging, verify each generated `.app` with:
 
 ```bash
-codesign --verify --deep --strict --verbose=2 "release/build/mac-arm64/coco.app"
-spctl --assess --verbose --type exec "release/build/mac-arm64/coco.app"
-xcrun stapler validate "release/build/mac-arm64/coco.app"
+codesign --verify --deep --strict --verbose=2 "release/build/mac-arm64/Coco Glance.app"
+spctl --assess --verbose --type exec "release/build/mac-arm64/Coco Glance.app"
+xcrun stapler validate "release/build/mac-arm64/Coco Glance.app"
 ```
 
 The output directory can be `release/build/mac` for an x64 build.

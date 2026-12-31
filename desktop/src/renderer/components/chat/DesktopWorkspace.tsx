@@ -109,7 +109,7 @@ export default function DesktopWorkspace({
         hidden={active === 'chat'}
       >
         <header className="workspace-page-header">
-          <span>Coco</span>
+          <span>Coco Glance</span>
           <div className="workspace-window-controls">
             <WindowControls
               expanded={expanded}

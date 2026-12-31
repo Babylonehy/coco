@@ -270,7 +270,7 @@ jobs:
         working-directory: ./desktop
         shell: bash
         run: |
-          app_path="$(find release/build -maxdepth 2 -name 'coco.app' -print -quit)"
+          app_path="$(find release/build -maxdepth 2 -name 'Coco Glance.app' -print -quit)"
           test -n "$app_path"
           test -f "$app_path/Contents/Resources/app-update.yml"
           codesign --verify --deep --strict --verbose=2 "$app_path"
@@ -292,7 +292,7 @@ jobs:
           # ditto preserves framework symlinks, modes, and the code signature.
           mkdir -p release/build/checkpoint
           ditto -x -k "$RUNNER_TEMP/coco-signed.zip" release/build/checkpoint
-          echo "APP_PATH=$PWD/release/build/checkpoint/coco.app" >> "$GITHUB_ENV"
+          echo "APP_PATH=$PWD/release/build/checkpoint/Coco Glance.app" >> "$GITHUB_ENV"
           digest="$(shasum -a 256 "$RUNNER_TEMP/coco-signed.zip" | cut -d ' ' -f 1)"
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
 
@@ -341,7 +341,7 @@ jobs:
         run: |
           app_path="$APP_PATH"
           if [[ -z "$app_path" ]]; then
-            echo "Packaged coco.app was not found" >&2
+            echo "Packaged Coco Glance.app was not found" >&2
             exit 1
           fi
 

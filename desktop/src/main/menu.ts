@@ -63,17 +63,17 @@ export default class MenuBuilder {
 
   buildDarwinTemplate(): MenuItemConstructorOptions[] {
     const subMenuAbout: DarwinMenuItemConstructorOptions = {
-      label: 'coco',
+      label: 'Coco Glance',
       submenu: [
         {
-          label: 'About coco',
+          label: 'About Coco Glance',
           selector: 'orderFrontStandardAboutPanel:',
         },
         { type: 'separator' },
         { label: 'Services', submenu: [] },
         { type: 'separator' },
         {
-          label: 'Hide coco',
+          label: 'Hide Coco Glance',
           accelerator: 'Command+H',
           selector: 'hide:',
         },

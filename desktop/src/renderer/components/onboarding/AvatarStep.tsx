@@ -1,18 +1,18 @@
-import foxWorking from '../../../../assets/pet1.png';
+import glance from '../../../../assets/glance.png';
 
 function DesktopPreview({ hidden }: { hidden: boolean }) {
   return (
     <span className="ob-desktop-preview" aria-hidden="true">
       <span className="ob-preview-menubar">
         <span />
-        <img src={foxWorking} alt="" />
+        <img src={glance} alt="" />
       </span>
       <span className="ob-preview-window">
         <i />
         <i />
         <i />
       </span>
-      {!hidden && <img className="ob-preview-avatar" src={foxWorking} alt="" />}
+      {!hidden && <img className="ob-preview-avatar" src={glance} alt="" />}
     </span>
   );
 }
@@ -49,8 +49,8 @@ export default function AvatarStep({
               <strong>{hide ? 'Menu bar only' : 'Avatar + menu bar'}</strong>
               <span>
                 {hide
-                  ? 'Keep your desktop clear. Open Coco from the icon in your menu bar.'
-                  : 'Keep Coco alongside your work, with a desktop avatar and a menu-bar icon.'}
+                  ? 'Open Coco Glance from the icon in your menu bar.'
+                  : 'Keep the Coco Glance avatar alongside your work and in your menu bar.'}
               </span>
             </span>
             <DesktopPreview hidden={hide} />
@@ -59,7 +59,7 @@ export default function AvatarStep({
       </div>
       <p className="coco-setup-note">
         The menu-bar icon is always available, even when the avatar is hidden.
-        On Windows and Linux, find Coco in the system tray.
+        On Windows and Linux, find Coco Glance in the system tray.
       </p>
       <p className="coco-setup-note">
         You can reveal or hide the avatar later in Settings. This does not

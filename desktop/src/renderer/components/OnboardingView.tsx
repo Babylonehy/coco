@@ -13,14 +13,14 @@ import './onboarding/ModelSetup.css';
 
 const PAGES = {
   models: {
-    title: 'Connect Coco to your models',
+    title: 'Connect Coco Glance to your models',
     description:
       'Choose the models that help Coco understand your work and respond to you.',
   },
   welcome: {
-    title: 'Welcome to Coco',
+    title: 'Welcome to Coco Glance',
     description:
-      'Coco understands your working context and offers help when you need it.',
+      'With your permission, Coco Glance notices what you’re working on and suggests a next step before you ask.',
   },
   name: {
     title: 'What should Coco call you?',
@@ -112,7 +112,7 @@ export default function OnboardingView() {
   };
 
   let nextLabel = 'Next';
-  if (isLast) nextLabel = modelsOnly ? 'Save & start Coco' : 'Start Coco';
+  if (isLast) nextLabel = modelsOnly ? 'Save & start Coco Glance' : 'Start Coco Glance';
   if (busy) nextLabel = 'Saving…';
 
   return (

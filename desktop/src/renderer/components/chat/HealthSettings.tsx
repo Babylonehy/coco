@@ -35,7 +35,7 @@ export default function HealthSettings({
       aria-labelledby="health-heading"
     >
       <h2 id="health-heading" className="settings-heading">
-        Coco Health
+        Coco Glance Health
       </h2>
       <div style={S.helpText}>
         {cocoSleeping

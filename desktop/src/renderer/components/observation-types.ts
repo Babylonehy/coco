@@ -271,7 +271,7 @@ export function resolveAiTools(ids: string[], preferredId?: string | null): AiTo
 }
 
 export type PetMood =
-  | 'dormant' // pre-session: no observations received yet — static sleep1.png
+  | 'dormant' // pre-session: no observations received yet — static logo
   | 'idle'
   | 'write'
   | 'wait'

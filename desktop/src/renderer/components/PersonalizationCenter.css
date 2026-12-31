@@ -103,13 +103,6 @@
   object-fit: contain;
 }
 
-/* sleep1.png has more transparent padding than the animated assets. Enlarge
- * its visible artwork without changing the fixed slot used by the layout. */
-.personalization-coco--sleeping {
-  transform: scale(1.55);
-  transform-origin: center;
-}
-
 .personalization-waiting-coco {
   display: flex;
   width: 100%;

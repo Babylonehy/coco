@@ -1,5 +1,4 @@
-import cocoHelping from '../../../../assets/tool1.png';
-import cocoReady from '../../../../assets/wait1.png';
+import glance from '../../../../assets/glance.png';
 import PetMenuIcon from '../PetMenuIcon';
 import ObservationBubble from '../ObservationBubble';
 
@@ -10,11 +9,11 @@ export default function WelcomeStep() {
         <div
           className="ob-feature-scene"
           role="img"
-          aria-label="Coco offering a helpful suggestion"
+          aria-label="Coco Glance offering a proactive suggestion"
         >
           <img
             className="ob-feature-illustration"
-            src={cocoHelping}
+            src={glance}
             alt=""
             draggable={false}
           />
@@ -31,10 +30,10 @@ export default function WelcomeStep() {
           </div>
         </div>
         <div className="ob-feature-copy">
-          <strong>Help in the moment</strong>
+          <strong>Proactive suggestions</strong>
           <span>
-            Explore a timely suggestion or discover a useful way to work with
-            AI.
+            Coco Glance looks for useful next steps as your task changes.
+            When it can identify a specific target, an arrow points to it.
           </span>
         </div>
       </div>
@@ -42,11 +41,11 @@ export default function WelcomeStep() {
         <div
           className="ob-feature-scene"
           role="img"
-          aria-label="Coco’s menu with Chat highlighted"
+          aria-label="Coco Glance menu with Chat highlighted"
         >
           <img
             className="ob-feature-illustration"
-            src={cocoReady}
+            src={glance}
             alt=""
             draggable={false}
           />
@@ -68,7 +67,7 @@ export default function WelcomeStep() {
         <div className="ob-feature-copy">
           <strong>A conversation away</strong>
           <span>
-            Open chat from Coco’s avatar or the menu-bar icon and ask anything.
+            Open chat from the avatar or menu-bar icon to ask Coco Glance for help.
           </span>
         </div>
       </div>

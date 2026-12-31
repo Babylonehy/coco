@@ -145,7 +145,7 @@ describe('ObservationBubble controls', () => {
     const { rerender } = render(
       <ObservationBubble bubble={passive('Watching for useful moments')} />,
     );
-    const help = /No proactive suggestion right now/;
+    const help = /No suggestion right now.*Coco Glance icon/;
     expect(screen.queryByText(help)).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Why no suggestion?' }));

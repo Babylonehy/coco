@@ -1,7 +1,7 @@
 {
   "name": "coco",
-  "version": "0.2.0",
-  "description": "Coco, your proactive co-assistant",
+  "version": "0.2.2",
+  "description": "Coco Glance, a proactive desktop assistant",
   "license": "Apache-2.0",
   "author": {
     "name": "Yijia Shao",

@@ -81,13 +81,13 @@ describe('App', () => {
 
     observe('progress');
     expect(lastBubbleState(sendMessage)).toBeNull();
-    // Only the fox follows a repeated calm status, and only for a while.
-    const fox = document.getElementById('pet-image');
-    expect(fox).not.toHaveClass('pet-image-awake');
+    // Only the avatarImage follows a repeated calm status, and only for a while.
+    const avatarImage = document.getElementById('pet-image');
+    expect(avatarImage).not.toHaveClass('pet-image-awake');
     act(() => {
       jest.advanceTimersByTime(20_000);
     });
-    expect(fox).toHaveClass('pet-image-awake');
+    expect(avatarImage).toHaveClass('pet-image-awake');
 
     observe('observing');
     expect(lastBubbleState(sendMessage)).toBeNull();

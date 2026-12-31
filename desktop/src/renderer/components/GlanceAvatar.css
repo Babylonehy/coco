@@ -1,0 +1,58 @@
+.glance-avatar-sized {
+  display: block;
+  max-width: 100%;
+  aspect-ratio: 1;
+  object-fit: contain;
+  user-select: none;
+}
+
+.pet-container > .pet-image.glance-avatar {
+  transform: scale(0.78);
+}
+
+.glance-avatar[data-mood='wait'] {
+  animation: glance-wait var(--glance-cycle, 2.8s) ease-in-out infinite;
+}
+
+.glance-avatar[data-mood='tool'] {
+  animation: glance-tool var(--glance-cycle, 1.5s) ease-in-out infinite;
+}
+
+.glance-avatar[data-mood='write'] {
+  animation: glance-write var(--glance-cycle, 1.1s) ease-in-out infinite;
+}
+
+.glance-avatar[data-mood='sleep'] {
+  filter: saturate(0.65) brightness(0.75);
+  opacity: 0.75;
+  animation: glance-sleep var(--glance-cycle, 3.6s) ease-in-out infinite;
+}
+
+.glance-avatar[data-mood='celebrate'] {
+  animation: glance-tool var(--glance-cycle, 0.9s) ease-in-out 2;
+}
+
+@keyframes glance-wait {
+  50% { translate: 0 -2px; }
+}
+
+@keyframes glance-tool {
+  35% { scale: 1.05; }
+  70% { scale: 0.98; }
+}
+
+@keyframes glance-write {
+  35% { translate: 2px 0; }
+  70% { translate: -1px 1px; }
+}
+
+@keyframes glance-sleep {
+  50% { opacity: 0.6; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .glance-avatar[data-mood] {
+    animation: none;
+    transition: none;
+  }
+}

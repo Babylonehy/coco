@@ -1,6 +1,6 @@
 {
   "name": "coco",
-  "description": "Coco, your proactive co-assistant",
+  "description": "Coco Glance, a proactive desktop assistant",
   "keywords": [
     "coco",
     "assistant",
@@ -8,13 +8,13 @@
     "react",
     "typescript"
   ],
-  "homepage": "https://github.com/collaborative-agents/coco#readme",
+  "homepage": "https://github.com/Babylonehy/coco-glance#readme",
   "bugs": {
-    "url": "https://github.com/collaborative-agents/coco/issues"
+    "url": "https://github.com/Babylonehy/coco-glance/issues"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/collaborative-agents/coco.git"
+    "url": "git+https://github.com/Babylonehy/coco-glance.git"
   },
   "license": "Apache-2.0",
   "author": {
@@ -214,7 +214,7 @@
     "webpack-merge": "^6.0.1"
   },
   "build": {
-    "productName": "coco",
+    "productName": "Coco Glance",
     "appId": "io.github.collaborative-agents.coco",
     "asar": true,
     "compression": "maximum",
@@ -229,9 +229,9 @@
     ],
     "mac": {
       "extendInfo": {
-        "NSMicrophoneUsageDescription": "Coco uses the microphone for voice messages and, when you enable voice activation, to detect Coco wake phrases locally on this Mac."
+        "NSMicrophoneUsageDescription": "Coco Glance uses the microphone for voice messages and, when you enable voice activation, to detect Coco wake phrases locally on this Mac."
       },
-      "icon": "assets/pet1.png",
+      "icon": "assets/icon.icns",
       "forceCodeSigning": true,
       "notarize": true,
       "entitlements": "assets/entitlements.mac.plist",
@@ -256,7 +256,7 @@
       ]
     },
     "win": {
-      "icon": "assets/pet1.png",
+      "icon": "assets/icon.png",
       "target": [
         "nsis"
       ]
@@ -268,7 +268,7 @@
       "deleteAppDataOnUninstall": false
     },
     "linux": {
-      "icon": "assets/pet1.png",
+      "icon": "assets/icon.png",
       "target": [
         "AppImage"
       ],
@@ -280,15 +280,24 @@
       "output": "release/build"
     },
     "extraResources": [
-      "./assets/**",
+      {
+        "from": "assets",
+        "to": "assets",
+        "filter": [
+          "icon.png",
+          "licenses/**",
+          "skills/**",
+          "wake-word/**"
+        ]
+      },
       "./service-dist/**"
     ],
     "publish": {
       "provider": "github",
-      "owner": "collaborative-agents",
-      "repo": "coco"
+      "owner": "Babylonehy",
+      "repo": "coco-glance"
     },
-    "artifactName": "coco-${version}-${arch}.${ext}",
+    "artifactName": "Coco-Glance-${version}-${arch}.${ext}",
     "afterPack": "./.erb/scripts/after-pack.cjs"
   },
   "devEngines": {

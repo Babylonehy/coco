@@ -52,7 +52,7 @@ const TIER2_STATUSES = new Set<ObservationStatus>([
 
 function PetView() {
   usePetPointer();
-  // Start in `dormant` (static sleep1.png, no animation) until the first
+  // Start in `dormant` (static logo, no animation) until the first
   // observation event arrives. After that the state machine takes over and
   // dormant is never re-entered for the lifetime of the window.
   const [mood, setMood] = useState<PetMood>('dormant');
@@ -91,7 +91,7 @@ function PetView() {
   // Status of the previous observation, to tell a calm status that just
   // started from one that repeats on every observer tick.
   const lastStatusRef = useRef<ObservationStatus | null>(null);
-  // A repeated calm status animates the fox without a bubble, for as long as a
+  // A repeated calm status animates the avatar without a bubble, for as long as a
   // bubble would have stayed up.
   const calmMoodTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const bubbleShownRef = useRef(false);
@@ -252,7 +252,7 @@ function PetView() {
         if (!(incomingStatus in STATUS_TO_MOOD)) return;
         // Calm statuses (progress / observing) arrive on every observer tick.
         // Show their bubble only when Coco moves into them from another
-        // status; while they repeat, only the fox's animation follows them.
+        // status; while they repeat, only the avatar's animation follows them.
         const previousStatus = lastStatusRef.current;
         lastStatusRef.current = incomingStatus;
         const repeatsCalm =
@@ -266,7 +266,7 @@ function PetView() {
         // Watching is background activity, not a notification. Keep recording
         // it and animating the pet without showing a passive status bubble.
         if (incomingStatus === 'observing' || repeatsCalm) {
-          // Leave the fox alone while another bubble is on screen.
+          // Leave the avatar alone while another bubble is on screen.
           if (bubbleShownRef.current) return;
           setMood(STATUS_TO_MOOD[incomingStatus]);
           if (calmMoodTimer.current) clearTimeout(calmMoodTimer.current);

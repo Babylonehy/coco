@@ -28,7 +28,7 @@ export default function SetupShell({
     <main className="coco-setup-shell">
       <header className="coco-setup-header">
         <span className="coco-setup-brand">
-          <span /> Coco
+          <span /> Coco Glance
         </span>
         <button
           type="button"
